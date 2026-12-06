@@ -170,6 +170,78 @@ func TestParamAliasMatches(t *testing.T) {
 	}
 }
 
+// 迁移 #7 / #8：老库升上来要按「首次纳管时间」回填纳管序号（不是按 id）。
+func TestMigrateSeqBackfill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old6.db")
+
+	// 手工造一个停在 v6 的老库（baseSchema + 迁移 1~6 的列），
+	// 特意让 id 顺序与纳管时间顺序不一致，验证回填看的是时间。
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE devices (id INTEGER PRIMARY KEY AUTOINCREMENT, oui TEXT NOT NULL DEFAULT '',
+		  product_class TEXT NOT NULL DEFAULT '', serial_number TEXT NOT NULL,
+		  manufacturer TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '',
+		  data_model_root TEXT NOT NULL DEFAULT '', software_version TEXT NOT NULL DEFAULT '',
+		  hardware_version TEXT NOT NULL DEFAULT '', spec_version TEXT NOT NULL DEFAULT '',
+		  provisioning_code TEXT NOT NULL DEFAULT '', external_ip TEXT NOT NULL DEFAULT '',
+		  conn_request_url TEXT NOT NULL DEFAULT '', periodic_interval INTEGER NOT NULL DEFAULT 0,
+		  user_agent TEXT NOT NULL DEFAULT '', source_ip TEXT NOT NULL DEFAULT '',
+		  last_events TEXT NOT NULL DEFAULT '', first_seen_at TEXT NOT NULL DEFAULT '',
+		  last_inform_at TEXT NOT NULL DEFAULT '', last_boot_at TEXT NOT NULL DEFAULT '',
+		  online INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+		  probe_count INTEGER NOT NULL DEFAULT 0, probe_at TEXT NOT NULL DEFAULT '',
+		  UNIQUE (oui, product_class, serial_number))`,
+		`INSERT INTO devices (id, oui, product_class, serial_number, first_seen_at) VALUES
+		  (1, 'A', 'P', 'MID', '2026-01-02T00:00:00Z'),
+		  (2, 'A', 'P', 'NEW', '2026-01-03T00:00:00Z'),
+		  (3, 'A', 'P', 'OLD', '2026-01-01T00:00:00Z')`,
+		`PRAGMA user_version = 6`,
+	} {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("造老库失败: %v (%s)", err, stmt[:40])
+		}
+	}
+	raw.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("升级老库失败: %v", err)
+	}
+	defer st.Close()
+
+	devs, err := st.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 3 {
+		t.Fatalf("设备数 = %d", len(devs))
+	}
+	want := []string{"OLD", "MID", "NEW"} // 按首次纳管时间，不是按 id
+	for i, d := range devs {
+		if d.SerialNumber != want[i] {
+			t.Fatalf("第 %d 台应为 %s，实际 %s", i+1, want[i], d.SerialNumber)
+		}
+		if d.Seq != i+1 {
+			t.Errorf("%s 的纳管序号应为 %d，实际 %d", d.SerialNumber, i+1, d.Seq)
+		}
+	}
+
+	// 升级后新纳管的设备接着往后编号、排在最后。
+	if _, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: "FOURTH"}); err != nil {
+		t.Fatal(err)
+	}
+	devs, err = st.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := devs[len(devs)-1]; last.SerialNumber != "FOURTH" || last.Seq != 4 {
+		t.Fatalf("新设备应拿到 seq=4 并排在最后，实际 %s/%d", last.SerialNumber, last.Seq)
+	}
+}
+
 // 「迁移只能追加在末尾」这条规矩的护栏：拿一个停在 v4 的老库升级，
 // 得能升上来、原有数据不丢、新表与种子就位。
 func TestMigrateFromOldVersion(t *testing.T) {

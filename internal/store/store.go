@@ -155,6 +155,19 @@ var migrations = []string{
   ('temperature',  'Huawei', 'x_gponinterafceconfig.', '.transceivertemperature', 'identity', 10, '43（℃）', ''),
   ('voltage',      'Huawei', 'x_gponinterafceconfig.', '.supplyvoltage',       'mv',       10, '3226 mV → 3.226 V', ''),
   ('bias_current', 'Huawei', 'x_gponinterafceconfig.', '.biascurrent',         'identity', 10, '29（mA）', '')`,
+	// 7：纳管序号 —— 首页按「纳管先后」排序，不再随在线状态/上报时间跳动。
+	// 只用于列表排序，界面上不显示（Device.Seq 带 json:"-"）。
+	`ALTER TABLE devices ADD COLUMN seq INTEGER NOT NULL DEFAULT 0`,
+	// 8：给老库回填序号：按首次纳管时间排，同一秒的用 id 兜底。
+	//
+	// 为什么不用 id：id 也是递增的，但重新纳管（删了再加）会拿到新 id，
+	// 而「纳管先后」这个语义应该由独立字段承载；而且这里顺便把「同一时间」
+	// 的歧义固定下来（按 id），保证任何一次打开首页的顺序都一样。
+	`UPDATE devices SET seq = (
+  SELECT COUNT(*) FROM devices d2
+  WHERE d2.first_seen_at < devices.first_seen_at
+     OR (d2.first_seen_at = devices.first_seen_at AND d2.id <= devices.id)
+)`,
 }
 
 // migrate 把库升到当前版本。幂等：已升过的直接跳过。

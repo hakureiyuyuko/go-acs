@@ -10,7 +10,13 @@ import (
 
 // Device 是纳管的一台 CPE。
 type Device struct {
-	ID               int64
+	ID int64
+	// Seq 是「纳管序号」（1、2、3…）：按设备第一次接入本 ACS 的先后递增。
+	//
+	// 为什么单独存一个号而不是直接用 id：列表页以前按「在线 → 最近上报」排，
+	// 设备一上报顺序就跳；现在按这个号升序排，顺序就固定成「谁先纳管谁在前」。
+	// **只用于排序，不在界面上显示** —— json:"-" 保证它也不会进 API 响应。
+	Seq              int `json:"-"`
 	OUI              string
 	ProductClass     string
 	SerialNumber     string
@@ -57,7 +63,7 @@ func (d *Device) DisplayName() string {
 	}
 }
 
-const devCols = `id, oui, product_class, serial_number, manufacturer, model_name, data_model_root,
+const devCols = `id, seq, oui, product_class, serial_number, manufacturer, model_name, data_model_root,
 	software_version, hardware_version, spec_version, provisioning_code, external_ip,
 	conn_request_url, periodic_interval, user_agent, source_ip, last_events,
 	first_seen_at, last_inform_at, last_boot_at, online, note, probe_count, probe_at`
@@ -66,7 +72,7 @@ func scanDevice(sc interface{ Scan(...any) error }) (*Device, error) {
 	var d Device
 	var first, lastInform, lastBoot, probeAt string
 	var online int
-	err := sc.Scan(&d.ID, &d.OUI, &d.ProductClass, &d.SerialNumber, &d.Manufacturer, &d.ModelName,
+	err := sc.Scan(&d.ID, &d.Seq, &d.OUI, &d.ProductClass, &d.SerialNumber, &d.Manufacturer, &d.ModelName,
 		&d.DataModelRoot, &d.SoftwareVersion, &d.HardwareVersion, &d.SpecVersion, &d.ProvisioningCode,
 		&d.ExternalIP, &d.ConnRequestURL, &d.PeriodicInterval, &d.UserAgent, &d.SourceIP, &d.LastEvents,
 		&first, &lastInform, &lastBoot, &online, &d.Note, &d.ProbeCount, &probeAt)
@@ -98,9 +104,11 @@ func (s *Store) UpsertDevice(in *Device) (int64, bool, error) {
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		// seq 取「当前最大值 + 1」：纳管序号只增不减，删掉的设备的号不再复用，
+		// 这样剩下设备的相对顺序永远不变（中间的空号不影响排序）。
 		res, ierr := s.db.Exec(`INSERT INTO devices
-			(oui, product_class, serial_number, first_seen_at, last_inform_at, online)
-			VALUES (?, ?, ?, ?, ?, 1)`,
+			(oui, product_class, serial_number, first_seen_at, last_inform_at, online, seq)
+			VALUES (?, ?, ?, ?, ?, 1, COALESCE((SELECT MAX(seq) FROM devices), 0) + 1)`,
 			in.OUI, in.ProductClass, in.SerialNumber, ts(now), ts(now))
 		if ierr != nil {
 			return 0, false, fmt.Errorf("新增设备失败: %w", ierr)
@@ -200,10 +208,14 @@ func (s *Store) DeleteDevice(id int64) error {
 	return nil
 }
 
-// ListDevices 返回全部设备，最近上报的在前。
+// ListDevices 返回全部设备，**按纳管先后**（seq 升序）排。
+//
+// 以前按「在线优先 + 最近上报」排，每次上报顺序都会跳（用户会觉得“列表在乱动”）。
+// 现在用纳管序号：谁先接入谁在前，同一时刻进的用 id 兜底（seq 理论上不会重复，
+// 但并发纳管时仍可能拿到同一个号，靠 id 保证顺序仍然确定）。
 func (s *Store) ListDevices() ([]*Device, error) {
 	rows, err := s.db.Query(`SELECT ` + devCols + ` FROM devices
-		ORDER BY online DESC, last_inform_at DESC, id DESC`)
+		ORDER BY seq, id`)
 	if err != nil {
 		return nil, err
 	}

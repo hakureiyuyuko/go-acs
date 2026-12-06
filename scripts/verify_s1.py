@@ -2220,6 +2220,36 @@ def main():
             except Exception:  # noqa: BLE001
                 sim.kill()
 
+    print("== 40. 首页排序：按纳管先后，不随上报 / 在线状态跳动 ==")
+    # 新纳管三台（A → B → C）：顺序就该是接入顺序，而且这个序号不对外暴露。
+    for sn in ("ORDER-A", "ORDER-B", "ORDER-C"):
+        ok, out = run_sim(workdir, "-serial", sn, "-oui", "001122", "-once",
+                          "-event", "0 BOOTSTRAP")
+        check("纳管 %s 成功" % sn, ok, out[-120:])
+
+    def order_of(serials):
+        """按 API（也就是首页 ListDevices 的顺序）返回这几台设备的位置下标。"""
+        devs = api_devices()
+        pos = {d["SerialNumber"]: i for i, d in enumerate(devs)}
+        return [pos.get(s, -1) for s in serials]
+
+    seq = order_of(("ORDER-A", "ORDER-B", "ORDER-C"))
+    check("首页按纳管先后排（A → B → C）",
+          len(seq) == 3 and all(x >= 0 for x in seq) and seq[0] < seq[1] < seq[2], seq)
+
+    # 让 A 重新上报一次（last_inform_at 变成最新）。
+    # 以前列表按「在线优先 + 最近上报」排，这一下就会把 A 顶到最前面。
+    ok, out = run_sim(workdir, "-serial", "ORDER-A", "-oui", "001122", "-once",
+                      "-event", "2 PERIODIC")
+    check("ORDER-A 重新上报成功", ok, out[-120:])
+    seq2 = order_of(("ORDER-A", "ORDER-B", "ORDER-C"))
+    check("老设备再上报后顺序不变（不再按最近上报排）", seq2 == seq, "%s → %s" % (seq, seq2))
+
+    # 纳管序号只用于排序，不该出现在 API / 前端。
+    _, body = get("/api/devices")
+    check("纳管序号不出现在 API 响应里（仅用于排序）",
+          '"Seq"' not in body and '"seq"' not in body, "")
+
     print()
     total = _n["pass"] + _n["fail"]
     print(f"结果：通过 {_n['pass']} / 失败 {_n['fail']} / 共 {total}")

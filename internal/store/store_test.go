@@ -350,6 +350,61 @@ func TestListDevicesAndStats(t *testing.T) {
 	}
 }
 
+// 首页列表按「纳管先后」排：谁先接入谁在前；老设备再上报 / 变离线都不许换位置。
+func TestListDevicesOnboardingOrder(t *testing.T) {
+	st := newTestStore(t)
+	for _, s := range []string{"S1", "S2", "S3"} {
+		if _, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serials := func() string {
+		devs, err := st.ListDevices()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(devs))
+		for _, d := range devs {
+			out = append(out, d.SerialNumber)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := serials(); got != "S1,S2,S3" {
+		t.Fatalf("首次纳管顺序应为 S1,S2,S3，实际 %s", got)
+	}
+
+	// S1 重新上报（last_inform_at 变成最新）再标离线 ——
+	// 以前列表按「在线优先 + 最近上报」排，这两下都会让顺序跳。
+	if _, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: "S1"}); err != nil {
+		t.Fatal(err)
+	}
+	devs, err := st.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkOffline(devs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := serials(); got != "S1,S2,S3" {
+		t.Fatalf("上报/离线后顺序不该变，实际 %s", got)
+	}
+
+	// 新纳管的设备追加在最后，序号接着往后编。
+	if _, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: "S4"}); err != nil {
+		t.Fatal(err)
+	}
+	devs, err = st.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 4 || devs[3].SerialNumber != "S4" {
+		t.Fatalf("新设备应追加在最后：%+v", devs)
+	}
+	if devs[3].Seq != 4 {
+		t.Errorf("新设备的纳管序号应为 4，实际 %d", devs[3].Seq)
+	}
+}
+
 // 离线判定相关的存取：探测计数加一、清零、标离线（判定规则本身在 cwmp 包里测）。
 func TestProbeStateAndOffline(t *testing.T) {
 	st := newTestStore(t)
