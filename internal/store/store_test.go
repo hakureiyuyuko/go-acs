@@ -405,6 +405,52 @@ func TestListDevicesOnboardingOrder(t *testing.T) {
 	}
 }
 
+// DeleteStaleInstances：设备上删掉的实例，本地残留参数要清掉；活着的、非数字节点、别的子树不碰。
+func TestDeleteStaleInstances(t *testing.T) {
+	st := newTestStore(t)
+	id, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: "S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "InternetGatewayDevice.LANDevice.1.WLANConfiguration."
+	params := []Param{
+		{Name: prefix + "1.Enable", Value: "1"},
+		{Name: prefix + "1.SSID", Value: "keep"},
+		{Name: prefix + "2.Enable", Value: "1"},
+		{Name: prefix + "2.SSID", Value: "MLO"},
+		{Name: prefix + "20.Enable", Value: "1"}, // 实例 20 不能被 ".2." 误删
+		{Name: "InternetGatewayDevice.LANDevice.1.Hosts.Host.1.IPAddress", Value: "1.2.3.4"},
+	}
+	if err := st.UpsertParams(id, params, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := st.DeleteStaleInstances(id, prefix, map[string]bool{"1": true, "20": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("应该删掉实例 2 的 2 条参数，实际 %d", n)
+	}
+	left, err := st.ListParams(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, p := range left {
+		got[p.Name] = true
+	}
+	for _, must := range []string{prefix + "1.Enable", prefix + "1.SSID", prefix + "20.Enable",
+		"InternetGatewayDevice.LANDevice.1.Hosts.Host.1.IPAddress"} {
+		if !got[must] {
+			t.Errorf("不该删的参数被删了: %s", must)
+		}
+	}
+	if got[prefix+"2.Enable"] || got[prefix+"2.SSID"] {
+		t.Errorf("实例 2 的残留没清干净: %v", got)
+	}
+}
+
 // 离线判定相关的存取：探测计数加一、清零、标离线（判定规则本身在 cwmp 包里测）。
 func TestProbeStateAndOffline(t *testing.T) {
 	st := newTestStore(t)

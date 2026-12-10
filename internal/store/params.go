@@ -258,3 +258,75 @@ func (s *Store) paramCounts() (map[int64]int, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteStaleInstances 删除 prefix 下「实例号不在 keep 里」的残留参数，返回删掉的行数。
+//
+// 背景：设备会**整个删掉对象实例**（真机实测：关掉 MLO 后
+// `LANDevice.1.WLANConfiguration.2/.3` 直接消失，枚举里只剩 1/5）。我们只做 upsert、
+// 从不删除，面板就会永远显示旧值 —— SSID 还叫 MLO、开关还显示「开」，看起来像"没刷新"。
+//
+// prefix 要带结尾的点（如 `InternetGatewayDevice.LANDevice.1.WLANConfiguration.`），
+// keep 是设备这次枚举里真实存在的实例号。只删 `<prefix><实例号>.` 这些行，
+// 不会动其它层级、也不会动非数字的节点。
+func (s *Store) DeleteStaleInstances(deviceID int64, prefix string, keep map[string]bool) (int, error) {
+	if !strings.HasSuffix(prefix, ".") {
+		prefix += "."
+	}
+	rows, err := s.db.Query(
+		`SELECT name FROM device_params WHERE device_id = ? AND lower(name) LIKE lower(?)`,
+		deviceID, prefix+"%")
+	if err != nil {
+		return 0, err
+	}
+	stale := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		if len(name) <= len(prefix) {
+			continue
+		}
+		rest := name[len(prefix):]
+		i := strings.IndexByte(rest, '.')
+		if i <= 0 {
+			continue
+		}
+		inst := rest[:i]
+		if !allDigits(inst) || keep[inst] {
+			continue
+		}
+		stale[inst] = true
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	deleted := 0
+	for inst := range stale {
+		res, err := s.db.Exec(
+			`DELETE FROM device_params WHERE device_id = ? AND lower(name) LIKE lower(?)`,
+			deviceID, prefix+inst+".%")
+		if err != nil {
+			return deleted, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			deleted += int(n)
+		}
+	}
+	return deleted, nil
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

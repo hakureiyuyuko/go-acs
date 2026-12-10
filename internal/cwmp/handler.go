@@ -1557,6 +1557,125 @@ func (s *Server) warnIfPartialResponse(sess *Session, got int) {
 	}
 }
 
+// pruneMissingInstances 在枚举成功后，删掉「设备上已经不存在」的实例留下的残留参数。
+//
+// 为什么要它：设备会**整个删掉对象实例** —— 真机实测，V271-20 上关掉 MLO 后
+// `LANDevice.1.WLANConfiguration.2/.3` 直接消失，枚举里只剩 1/5。而我们只做 upsert、
+// 从不删除，于是面板会永远显示旧值：SSID 还叫 ASUS_..._MLO、开关还显示「开」，
+// 用户以为 ACS 没刷新。
+//
+// 三道保险，宁可少删：
+//   - 枚举结果为空：设备可能不支持/超时，不动；
+//   - 一个数字实例号都没解析出来：这个路径可能不是按实例组织的，不动；
+//   - 数据模型根（Device. / InternetGatewayDevice.）：删错就是整库，不动。
+func (s *Server) pruneMissingInstances(deviceID int64, path string, infos []ParamInfo) {
+	if deviceID == 0 || strings.TrimSpace(path) == "" || len(infos) == 0 {
+		return
+	}
+	if !strings.HasSuffix(path, ".") {
+		path += "."
+	}
+	switch strings.ToLower(path) {
+	case "internetgatewaydevice.", "device.":
+		return
+	}
+
+	live := map[string]bool{}
+	lowPrefix := strings.ToLower(path)
+	for _, in := range infos {
+		low := strings.ToLower(in.Name)
+		if !strings.HasPrefix(low, lowPrefix) || len(in.Name) <= len(path) {
+			continue
+		}
+		// path 后面紧跟的那一段就是实例号（如 LANDevice.1.WLANConfiguration.**2**.SSID）
+		rest := in.Name[len(path):]
+		if i := strings.IndexByte(rest, '.'); i > 0 && digitsOnly(rest[:i]) {
+			live[rest[:i]] = true
+		}
+	}
+	if len(live) > 0 {
+		n, err := s.store.DeleteStaleInstances(deviceID, path, live)
+		if err != nil {
+			s.log.Warn("清理已消失的实例失败", "device_id", deviceID, "path", path, "err", err)
+		} else if n > 0 {
+			s.log.Info("设备上已不存在的实例，清掉残留参数",
+				"device_id", deviceID, "path", path, "deleted", n, "live_instances", len(live))
+		}
+	}
+
+	// 再清一层：枚举结果里出现的**每一棵 WLANConfiguration 子树**。
+	// 子光猫的 SSID 在 X_HW_APDevice.{i}.WLANConfiguration.{j}，而 FTTR 刷新是把整棵
+	// X_HW_APDevice. 一起枚举的 —— 上面那层只能看到「子光猫」这一级，
+	// 子机上的 SSID 实例被删了照样会留残影。
+	s.pruneNestedWlan(deviceID, infos)
+}
+
+// wlanInstanceOf 从参数名里解析出「最近的一棵 WLANConfiguration 子树」的前缀与实例号。
+// 返回的前缀保留设备自己的拼法、带结尾点。
+func wlanInstanceOf(name string) (prefix, inst string, ok bool) {
+	const marker = ".wlanconfiguration."
+	low := strings.ToLower(name)
+	i := strings.LastIndex(low, marker)
+	if i < 0 {
+		return "", "", false
+	}
+	start := i + len(marker)
+	if start >= len(name) {
+		return "", "", false
+	}
+	rest := name[start:]
+	j := strings.IndexByte(rest, '.')
+	if j <= 0 || !digitsOnly(rest[:j]) {
+		return "", "", false
+	}
+	return name[:start], rest[:j], true
+}
+
+// pruneNestedWlan 清理枚举结果里每棵 WLANConfiguration 子树的残留实例。
+// 只认 WLANConfiguration：这是面板上最容易「看着还是开」的一块，范围小、可预测。
+func (s *Server) pruneNestedWlan(deviceID int64, infos []ParamInfo) {
+	live := map[string]map[string]bool{} // lower(prefix) -> 实例集合
+	spell := map[string]string{}         // lower(prefix) -> 设备自己的拼法
+	for _, in := range infos {
+		prefix, inst, ok := wlanInstanceOf(in.Name)
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(prefix)
+		set, seen := live[key]
+		if !seen {
+			set = map[string]bool{}
+			live[key] = set
+			spell[key] = prefix
+		}
+		set[inst] = true
+	}
+	for key, set := range live {
+		n, err := s.store.DeleteStaleInstances(deviceID, spell[key], set)
+		if err != nil {
+			s.log.Warn("清理已消失的 SSID 实例失败",
+				"device_id", deviceID, "prefix", spell[key], "err", err)
+			continue
+		}
+		if n > 0 {
+			s.log.Info("设备上已不存在的 SSID 实例，清掉残留参数",
+				"device_id", deviceID, "prefix", spell[key], "deleted", n, "live_instances", len(set))
+		}
+	}
+}
+
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // onGetParameterNamesResponse 处理 GetParameterNames 的回执。
 // 如果这条任务要求「枚举完顺便把值取回来」，就在这里接着入队一条 GPV ——
 // 它会被下面的 dispatchNextTask 在**同一个会话**里马上发出去。
@@ -1583,6 +1702,10 @@ func (s *Server) onGetParameterNamesResponse(w http.ResponseWriter, sess *Sessio
 	s.log.Info("枚举参数名",
 		"device_id", sess.DeviceID, "count", len(infos),
 		"path", p.Path, "stored", !p.SkipStore, "have_payload", havePayload)
+
+	// 设备删掉的实例（比如关掉 MLO 后消失的 SSID）——把本地残留参数清掉，
+	// 否则面板会一直显示它最后一次上报时的旧值（Enable=1、SSID 还在）。
+	s.pruneMissingInstances(sess.DeviceID, p.Path, infos)
 
 	if havePayload && p.ThenFetch {
 		s.chainFetchAfterNames(sess, p, infos)

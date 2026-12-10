@@ -1830,3 +1830,34 @@ LANDevice 子树 —— 之前没采过，界面上一直没有以太网口，�
 - `verify-s1.sh` 第 40 节 7 项：新纳管 A/B/C → 顺序正确 → A 重新上报 → 顺序不变 →
   API 里没有 `Seq` 字段 → **405/0**；
 - 真库验证：`user_version` 6 → 8，三台设备回填 `seq=1/2/3`（按 `first_seen_at`）。
+
+## 设备删掉的实例，本地要清掉（2026-12-10，用户报 MLO）
+
+现象：用户在 V271-20（192.168.50.23）上开了 MLO 试了一下又关掉，ACS 的「无线概况」里
+两行 `ASUS_AC18U_MLO` 还显示「开」，采集时间也不动。
+
+排查：设备每 2 分钟上报，无线概况也在刷，但**最近一次枚举里
+`LANDevice.1.WLANConfiguration.` 只剩实例 1 和 5** —— MLO 的 2/3 被设备整个删掉了，
+不是 `Enable=0`。我们只做 upsert、从不删除，于是实例 2/3 的旧参数（`Enable=1`、
+`SSID=ASUS_AC18U_MLO`）永远留在库里，面板照旧渲染。
+
+改法：**枚举成功后，按实例号清理「设备上已经不存在」的残留参数**。
+
+- `store.DeleteStaleInstances(deviceID, prefix, keep)`：只删 `<prefix><实例号>.` 这些行，
+  非数字节点、别的层级、活着的实例都不碰（`LIKE` 用 `lower()` 比，兼容设备把
+  `InternetGatewayDevice.` 写成 `InternetGateWayDevice.` 的情况）；
+- `Server.pruneMissingInstances` 在 `onGetParameterNamesResponse` 里调用：
+  1. 先清**枚举路径下直接那一级**的实例（如 `X_HW_APDevice.` 下的子光猫）；
+  2. 再清枚举结果里**每一棵 WLANConfiguration 子树**的实例（子机 SSID 在
+     `X_HW_APDevice.{i}.WLANConfiguration.{j}`，FTTR 是一次整棵子树枚举的，
+     只清第一级看不到它们）。
+- 三道保险，宁可少删：枚举结果为空不动、一个数字实例号都没解析出来不动、
+  数据模型根（`InternetGatewayDevice.` / `Device.`）不动。
+
+实测（真机 device 2）：主机清掉 82 条（实例 2/3），子光猫三台各清 104/38/38 条，
+面板上的 MLO 行随之消失；留下的只有真实存在的 `ASUS_AC18U`（实例 1）和
+`ASUS_AC18U_5G`（实例 5）。
+
+单测：`TestDeleteStaleInstances`（实例 2 vs 20 不会误伤、别的子树不碰）、
+`TestPruneMissingInstances`（消失的清理 / 活着的保留 / 空枚举不动 /
+非实例路径不动 / 根路径不动 / 大小写不同 / 子机嵌套实例）。S1 405/0。
