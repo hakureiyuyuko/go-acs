@@ -413,3 +413,5 @@ table.devices td.status-cell { white-space: nowrap; }
 table.devices td.status-cell .ops { margin-top: 6px; }
 table.devices td:first-child { min-width: 190px; }
 table.devices td.nowrap { white-space: nowrap; }
+
+.nowrap { white-space: nowrap; }

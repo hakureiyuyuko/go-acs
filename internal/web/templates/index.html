@@ -128,7 +128,7 @@
             <div>{{if $d.Manufacturer}}{{$d.Manufacturer}}{{else}}-{{end}}</div>
             <div class="mono">{{if $d.ModelName}}{{$d.ModelName}}{{else}}-{{end}}</div>
             <div class="dev-sub mono">{{if $d.SoftwareVersion}}{{$d.SoftwareVersion}}{{else}}-{{end}} / {{if $d.HardwareVersion}}{{$d.HardwareVersion}}{{else}}-{{end}}</div>
-            <div class="dev-sub mono">{{if $pon}}{{$pon}}{{else}}-{{end}}{{if $o.Has}} · {{if $o.Rx}}{{$o.Rx}}{{else}}-{{end}} / {{if $o.Tx}}{{$o.Tx}}{{else}}-{{end}}{{end}}</div>
+            <div class="dev-sub mono nowrap">{{if $pon}}{{$pon}}{{else}}-{{end}}{{if $o.Has}} · {{if $o.Rx}}{{$o.Rx}}{{else}}-{{end}} / {{if $o.Tx}}{{$o.Tx}}{{else}}-{{end}}{{end}}</div>
           </td>
           <td>
             {{if $wan.Count}}

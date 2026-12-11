@@ -2,6 +2,7 @@ package web
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/hakureiyuyuko/go-acs/internal/store"
@@ -49,8 +50,27 @@ func DeviceMACOf(params []store.Param) string {
 	return ""
 }
 
-// PONTypeOf 从私有对象名判断 PON 类型（华为的 Gpon 对象名拼写是 Gpon/GPON）。
+// PONTypeOf 判断 PON 类型。
+//
+// 不能只看 StandardUsed：真机（V271-20，联通定制）上报 StandardUsed=GPON，但
+// DownstreamMaxRate=10000 / UpstreamMaxRate=2488 —— 实际是 **XG-PON**（10G/2.5G）。
+// 所以优先按速率判断，再退回 StandardUsed，最后才是对象名启发式。
 func PONTypeOf(params []store.Param) string {
+	down := atoiOr0(ParamSuffix(params, ".DownstreamMaxRate"))
+	up := atoiOr0(ParamSuffix(params, ".UpstreamMaxRate"))
+	switch {
+	case down >= 10000 && up >= 10000:
+		return "XGS-PON"
+	case down >= 10000 && up >= 2000:
+		return "XG-PON"
+	case down >= 2000 && down < 10000:
+		return "GPON"
+	case down >= 1000 && up >= 1000:
+		return "EPON"
+	}
+	if s := strings.TrimSpace(ParamSuffix(params, ".StandardUsed")); s != "" {
+		return s
+	}
 	for _, p := range params {
 		n := strings.ToLower(p.Name)
 		if strings.Contains(n, "x_gponinterafceconfig") || strings.Contains(n, "wanedgeontponinterfaceconfig") {
@@ -58,6 +78,14 @@ func PONTypeOf(params []store.Param) string {
 		}
 	}
 	return ""
+}
+
+func atoiOr0(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // ParamSuffix 取第一个以 suffix 结尾的参数值（大小写不敏感）。

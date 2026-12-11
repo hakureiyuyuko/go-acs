@@ -2043,3 +2043,21 @@ ACS 的管理通道走的是 WANConnectionDevice.2（`192.168.50.164`），所�
 - 详情页原来的备注表单不变。
 
 S1 第 18 节新增 2 项（首页有铅笔按钮、从首页保存会回首页）→ 421/0。
+
+### PON 类型不能只看 StandardUsed（2026-12-11，用户发现）
+
+真机（V271-20 / V5R023C10S200）上报：
+
+- `StandardUsed = GPON`、`StandardsSupported = GPON`
+- 但 `DownstreamMaxRate = 10000`、`UpstreamMaxRate = 2488`
+
+**10G 下行 / 2.5G 上行就是 XG-PON** —— 设备的标准字段写的是 GPON，照抄就错了。
+
+现在 `PONTypeOf` 的优先级：
+
+1. 速率：10G/10G → XGS-PON；10G/2.5G → XG-PON；2.5G/1.25G → GPON；1000/1000 → EPON；
+2. `StandardUsed`；
+3. 对象名启发式（`X_GponInterafceConfig` / `...ONTPONInterfaceConfig`）。
+
+首页取数 SQL 同步加上 `DownstreamMaxRate` / `UpstreamMaxRate` / `StandardUsed`。
+单测 `TestPONTypeOf` 覆盖（包括「标准写 GPON 但速率是 10G/2.5G → XG-PON」）。

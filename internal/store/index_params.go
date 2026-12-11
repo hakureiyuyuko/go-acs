@@ -15,6 +15,9 @@ func (s *Store) IndexExtras() (map[int64][]Param, error) {
 		   OR lower(name) LIKE '%.lanethernetinterfaceconfig.%.status'
 		   OR lower(name) LIKE '%.lanethernetinterfaceconfig.1.macaddress'
 		   OR lower(name) LIKE '%.deviceinfo.uptime'
+		   OR lower(name) LIKE '%.downstreammaxrate'
+		   OR lower(name) LIKE '%.upstreammaxrate'
+		   OR lower(name) LIKE '%.standardused'
 		   OR lower(name) LIKE '%.x_gponinterafceconfig.%'
 		   OR lower(name) LIKE '%.x_cu_wanedgeontponinterfaceconfig.%'`)
 	if err != nil {

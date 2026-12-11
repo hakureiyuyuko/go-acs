@@ -723,6 +723,7 @@ func TestIndexExtrasPicksNeededParams(t *testing.T) {
 		{Name: "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_HW_SERVICELIST", Value: "INTERNET"},
 		{Name: "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Name", Value: "1_INTERNET_R_VID_"},
 		{Name: "InternetGatewayDevice.DeviceInfo.UpTime", Value: "100"},
+		{Name: "InternetGatewayDevice.WANDevice.1.X_CU_WANEdgeONTPONInterfaceConfig.DownstreamMaxRate", Value: "10000"},
 		{Name: "InternetGatewayDevice.DeviceInfo.SerialNumber", Value: "SHOULD-NOT-BE-HERE"},
 	}, "getvalues"); err != nil {
 		t.Fatal(err)
@@ -745,6 +746,7 @@ func TestIndexExtrasPicksNeededParams(t *testing.T) {
 		"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress",
 		"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_HW_SERVICELIST",
 		"InternetGatewayDevice.DeviceInfo.UpTime",
+		"InternetGatewayDevice.WANDevice.1.X_CU_WANEdgeONTPONInterfaceConfig.DownstreamMaxRate",
 	} {
 		if !names[want] {
 			t.Errorf("首页取数漏了 %s", want)
