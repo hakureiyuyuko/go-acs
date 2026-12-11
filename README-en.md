@@ -101,11 +101,16 @@ go build -o acs ./cmd/acs        # Go 1.27.4+ (pinned via go.mod toolchain); CGO
 ./acs -listen :9090 -db acs.db   # panel http://<IP>:9090/ , CWMP http://<IP>:9090/acs
 ```
 
-Building release packages:
+Building release packages locally (for debugging; **official releases are built by CI**):
 
 ```bash
 scripts/build-release.sh v1.3.0   # output in dist/: amd64 + arm64 tarballs and SHA256SUMS
 ```
+
+Official releases: push a tag and the `Release` workflow runs `go test`, builds both
+architectures with the same `build-release.sh`, verifies the artifacts and publishes
+them to GitHub Releases (`.github/workflows/release.yml`) — **no locally built binaries**.
+
 
 On the device side, set the ACS URL to `http://<IP>:9090/acs`; real devices have also been seen configured with
 the root path `/`, so both are accepted. When the panel is moved to its own port (`-web-listen :8080`), the CWMP

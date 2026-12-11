@@ -2073,3 +2073,20 @@ S1 第 18 节新增 2 项（首页有铅笔按钮、从首页保存会回首页�
 - 面包屑保留「设备列表 / 设备名」。
 
 S1 421/0（详情页的折叠区块、分页、自动刷新等断言都没变）。
+
+### 发版改由 CI 编译打包（2026-12-11，用户提）
+
+之前发布会用维护者本机 `scripts/build-release.sh` 产出的包。现在改为
+`.github/workflows/release.yml`：
+
+- 触发：`push` tag `v*`；也支持手动 `workflow_dispatch` 填 tag（补发旧 tag）；
+- 步骤：checkout 该 tag → `setup-go 1.27` → `go test ./...` → `scripts/build-release.sh <tag>`
+  → 核对两个 tar.gz + SHA256SUMS、包内 `VERSION` 与 tag 一致
+  → `softprops/action-gh-release` 创建/更新 Release 并上传资产；
+- Release 标题取 `docs/releases/<tag>.md` 的一级标题，正文就是该文件。
+
+踩坑：第一版把「计算版本（读发布说明）」放在了 checkout 之前，CI 里读不到文件直接失败；
+改成先 checkout 再算版本。
+
+v1.3.0 已用这个流程重发（删掉本地编译的资产，由 CI 重新编译上传，
+下载回来 `sha256sum -c` 两个包都 OK）。

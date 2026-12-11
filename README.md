@@ -85,11 +85,15 @@ go build -o acs ./cmd/acs        # Go 1.27.4+（go.mod 已钉 toolchain）；CGO
 ./acs -listen :9090 -db acs.db   # 面板 http://<IP>:9090/ ，CWMP http://<IP>:9090/acs
 ```
 
-打发布包：
+打发布包（本地调试用；**正式发版由 CI 编译**，见下）：
 
 ```bash
 scripts/build-release.sh v1.3.0   # 产物在 dist/：amd64 + arm64 的 tar.gz 与 SHA256SUMS
 ```
+
+正式发版：打完 tag 推上去，GitHub Actions 的 `Release` 工作流会自动 `go test`、
+用同一份 `build-release.sh` 编译两个架构、校验产物并发布到 Releases
+（`.github/workflows/release.yml`）—— **不再用维护者本机的编译产物**。
 
 设备侧的 ACS URL 填 `http://<IP>:9090/acs`；真机里也见过配成根路径 `/` 的，所以两者都收。
 面板挪到独立端口（`-web-listen :8080`）时，CWMP 那侧**任何路径都受理**，不用担心运营商定制设备的路径写法。
