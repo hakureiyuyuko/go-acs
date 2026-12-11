@@ -117,8 +117,11 @@
         <tr>
           <td>
             <div class="dev-name"><a href="/devices/{{$d.ID}}">{{$d.SerialNumber}}</a></div>
-            <div class="dev-sub">{{$d.Manufacturer}} {{$d.ModelName}}</div>
-            {{if $d.Note}}<div class="dev-sub">{{T "备注"}}：{{$d.Note}}</div>{{end}}
+            <div class="note-line">
+              {{if $d.Note}}<span class="note-text">{{$d.Note}}</span>{{else}}<span class="hint">{{T "添加备注"}}</span>{{end}}
+              <button class="iconbtn" type="button" data-modal="note-edit" data-note-edit="{{$d.ID}}"
+                      data-note="{{$d.Note}}" title='{{T "编辑备注"}}'>✎</button>
+            </div>
             {{$mac := index $.DevMAC $d.ID}}{{if $mac}}<div class="dev-sub mono">{{$mac}}</div>{{end}}
           </td>
           <td>
@@ -150,12 +153,12 @@
               <div class="tags">{{range $ports}}<span class="tag {{if .Up}}on{{end}}" title="{{if .Status}}{{.Status}}{{end}}">{{if .Name}}{{.Name}}{{else}}LAN{{.Instance}}{{end}}</span>{{end}}</div>
             {{else}}<span class="hint">-</span>{{end}}
           </td>
-          <td>
+          <td class="nowrap">
             <div>{{$u := index $.DevUptime $d.ID}}{{if $u}}{{uptime $u}}{{else}}-{{end}}</div>
             <div class="dev-sub mono">{{fmtTime $d.LastInformAt}}</div>
             {{if $d.SourceIP}}<div class="dev-sub mono">{{$d.SourceIP}}</div>{{end}}
           </td>
-          <td>
+          <td class="status-cell">
             {{if $d.Probing}}
               <span class="badge probing" title='{{T "超过 %d 秒周期的 2 倍没上报，已主动探测 %d 次" $d.PeriodicInterval $d.ProbeCount}}'>{{T "探测中"}}</span>
             {{else if $d.Online}}<span class="badge on"><span class="dot ok"></span>{{T "在线"}}</span>
@@ -183,6 +186,21 @@
     <div class="empty">
       {{T "还没有设备接入。"}}<br>
       {{T "把 CPE 的 ACS URL 指到本服务的"}} <span class="mono">/acs</span>（{{T "或根路径"}} <span class="mono">/</span>），{{T "设备下次 Inform 就会出现在这里。"}}
+    </div>
+    {{end}}
+    {{if .Devices}}
+    <div class="modal-mask" id="note-edit" hidden>
+      <div class="modal" style="max-width:520px">
+        <button class="modal-close" type="button" data-modal-close title='{{T "关闭"}}'>✕</button>
+        <h3>{{T "编辑备注"}}</h3>
+        <form method="post" action="" id="note-form">
+          <input type="hidden" name="next" value="/">
+          <input type="text" name="note" maxlength="200" style="width:100%"
+                 placeholder='{{T "例如：3 楼会议室 / 张工负责 / 测试机"}}'>
+          <div class="hint" style="margin:6px 0 10px">{{T "备注只保存在本系统，不会下发到设备。"}}</div>
+          <button type="submit">{{T "保存"}}</button>
+        </form>
+      </div>
     </div>
     {{end}}
   </main>

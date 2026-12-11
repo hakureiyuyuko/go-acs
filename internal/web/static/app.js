@@ -114,6 +114,17 @@ function wireAutoRefresh() {
 function wireModals() {
   function close(mask) { mask.hidden = true; }
 
+  // 备注编辑：铅笔按钮带着设备 ID 和当前备注，点开前先把表单填好。
+  document.querySelectorAll("[data-note-edit]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var form = document.getElementById("note-form");
+      if (!form) return;
+      form.action = "/devices/" + btn.getAttribute("data-note-edit") + "/note";
+      var inp = form.querySelector("input[name=note]");
+      if (inp) inp.value = btn.getAttribute("data-note") || "";
+    });
+  });
+
   document.querySelectorAll("[data-modal]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var mask = document.getElementById(btn.getAttribute("data-modal"));

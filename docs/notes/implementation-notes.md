@@ -2030,3 +2030,16 @@ ACS 的管理通道走的是 WANConnectionDevice.2（`192.168.50.164`），所�
 踩坑：`IndexExtras` 里把 `LANEthernet` 拼成 `LANEethernet`（多一个 e），导致首页端口列
 和 MAC 一直空着 —— 单测 `TestIndexExtrasPicksNeededParams` 和
 `TestIndexRowHelpers` 都钉住了这两处。
+
+### 首页备注行：铅笔按钮直接改（2026-12-11，用户提）
+
+参考商用 ACS：备注行旁边一个 ✎，点开就能写。首页每台设备的备注行现在是
+「备注文字（没有就显示「添加备注」）+ ✎ 按钮」，点开一个共享的小弹窗：
+
+- 按钮带 `data-note-edit="<设备ID>"` 和当前备注，`app.js` 打开前把表单的 action
+  和输入框填好（共用同一个弹窗，设备再多也不用 N 份表单）；
+- 保存走原来的 `POST /devices/{id}/note`，带 `next=/` 回到首页并提示「备注已保存」；
+  `next` 只认 `/`，其它值一律回设备详情（防开放跳转）；
+- 详情页原来的备注表单不变。
+
+S1 第 18 节新增 2 项（首页有铅笔按钮、从首页保存会回首页）→ 421/0。

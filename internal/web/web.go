@@ -610,7 +610,12 @@ func (s *Server) handleDeviceNote(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "保存备注失败: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/devices/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+	// 首页的铅笔按钮会带 next=/；只允许回首页或设备详情，避免变成开放跳转。
+	dest := "/devices/" + strconv.FormatInt(id, 10)
+	if strings.TrimSpace(r.FormValue("next")) == "/" {
+		dest = "/"
+	}
+	http.Redirect(w, r, dest+"?msg="+url.QueryEscape("备注已保存"), http.StatusSeeOther)
 }
 
 func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {

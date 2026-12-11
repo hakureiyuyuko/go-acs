@@ -661,6 +661,10 @@ def main():
         marker = f"/devices/{did}"
         st, html = get("/")
         check("概览页显示了备注", note in html)
+        check("概览页备注旁有编辑按钮", f'data-note-edit="{did}"' in html)
+        _st2, _loc2 = post_form(f"/devices/{did}/note", {"note": note, "next": "/"})
+        check("从首页保存备注会回到首页并带提示",
+              _st2 == 303 and _loc2.startswith("/?msg="), f"{_st2} {_loc2}")
         check("概览页有搜索框", 'name="q"' in html)
         check("概览页有在线/离线筛选条", 'class="chip' in html and "筛选" in html)
         check("概览页有 5 秒自动刷新开关", 'id="autorefresh"' in html and "自动刷新" in html)
