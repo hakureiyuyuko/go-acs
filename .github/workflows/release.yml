@@ -1,0 +1,80 @@
+name: Release
+
+# 打 tag 就自动出包并发布：CI 编译（不依赖维护者本机环境），产物就是
+# scripts/build-release.sh 打出来的两个 tar.gz + SHA256SUMS，直接挂到 GitHub Release。
+#
+# 手动补发旧 tag：Actions → Release → Run workflow，填 tag 即可。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（例如 v1.3.0）'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 计算版本
+        id: meta
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ]; then echo "没有拿到 tag"; exit 1; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          NOTES="docs/releases/$TAG.md"
+          if [ ! -f "$NOTES" ]; then echo "缺少发布说明 $NOTES"; exit 1; fi
+          # Release 标题直接用发布说明的一级标题（如「v1.3.0 —— ...」）
+          NAME=$(head -1 "$NOTES" | sed 's/^# *//')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+
+      - name: 单元测试
+        run: CGO_ENABLED=0 go test ./...
+
+      - name: 打发布包（amd64 + arm64 + SHA256SUMS）
+        env:
+          CGO_ENABLED: '0'
+        run: scripts/build-release.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: 核对产物
+        run: |
+          set -e
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${TAG#v}"
+          test -f "dist/acs-$VER-linux-amd64.tar.gz"
+          test -f "dist/acs-$VER-linux-arm64.tar.gz"
+          test -f dist/SHA256SUMS
+          cat dist/SHA256SUMS
+          # 包里的 VERSION 必须和目标版本一致
+          got=$(tar xzOf "dist/acs-$VER-linux-amd64.tar.gz" "acs-$VER-linux-amd64/VERSION")
+          test "$got" = "$VER"
+
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.name }}
+          body_path: ${{ steps.meta.outputs.notes }}
+          files: |
+            dist/acs-*-linux-amd64.tar.gz
+            dist/acs-*-linux-arm64.tar.gz
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
