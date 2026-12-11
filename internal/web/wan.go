@@ -180,13 +180,24 @@ func wanConnCount(links []WanLink) int {
 type WanFormField struct {
 	Key      string
 	Label    string
-	Kind     string // text | number | password | bool | select
+	Kind     string // text | number | password | bool | select | bindgroup
 	Param    string // 实际要写入的完整参数名
 	Value    string
 	Type     string // xsi:type（写回去要带对）
 	Options  []WifiOption
 	ReadOnly bool
 	Hint     string
+	// Bindings 仅在 Kind == "bindgroup" 时使用（华为 X_HW_LANBIND 的 LAN 口 / SSID 绑定）。
+	Bindings []WanBinding
+}
+
+// WanBinding 是接口绑定的一个复选框。
+type WanBinding struct {
+	Key   string // Lan1 / SSID1 …
+	Label string
+	Param string
+	Type  string
+	On    bool
 }
 
 // wanFieldDef 描述「表单字段 → 设备参数叶子名」。
@@ -200,6 +211,7 @@ var wanFieldDefs = []struct {
 	{"name", "连接名称", "text", ".Name", "华为把 VLAN 编在名字末尾（如 _VID_14），改 VLAN 时这里会自动同步"},
 	{"vlan", "VLAN 标签", "number", ".X_HW_VLAN", "0 = 不打 VLAN 标签；改完可能需要设备重新拨号"},
 	{"conn_type", "连接类型", "select", ".ConnectionType", ""},
+	{"service", "服务类型", "select", ".X_HW_SERVICELIST", "INTERNET / TR069 / IPTV …；华为的连接名里也带这个业务类型"},
 	{"addressing", "寻址方式", "select", ".AddressingType", "选「静态」才需要填下面的 IP / 网关"},
 	{"nat", "启用 NAT", "bool", ".NATEnabled", ""},
 	{"username", "PPPoE 用户名", "text", ".Username", ""},
@@ -279,10 +291,47 @@ func WanForm(link WanLink, params []store.Param) []WanFormField {
 				{Value: "DHCP", Label: "DHCP"},
 				{Value: "Static", Label: "静态"},
 			}
+		case "service":
+			seen := false
+			for _, v := range wanServiceOptions {
+				f.Options = append(f.Options, WifiOption{Value: v, Label: v})
+				if v == f.Value {
+					seen = true
+				}
+			}
+			if f.Value != "" && !seen {
+				f.Options = append(f.Options, WifiOption{Value: f.Value, Label: f.Value})
+			}
 		}
 		out = append(out, f)
 	}
+
+	// 接口绑定（华为私有）：把 X_HW_LANBIND.{Lan1..4,SSID1..8}Enable 收成一行
+	if bf, ok := wanBindingsField(sub, prefix); ok {
+		out = append(out, bf)
+	}
 	return out
+}
+
+// wanBindingsField 把 X_HW_LANBIND 下的 12 个开关收成一个 bindgroup 字段。
+// 设备没报这些参数时返回 ok=false（不显示这一行）。
+func wanBindingsField(sub []store.Param, prefix string) (WanFormField, bool) {
+	f := WanFormField{Key: "bindings", Label: "接口绑定", Kind: "bindgroup", Param: prefix + ".X_HW_LANBIND."}
+	for _, b := range wanBindingKeys {
+		want := strings.ToLower(prefix + ".X_HW_LANBIND." + b.Key + "Enable")
+		for _, p := range sub {
+			if strings.ToLower(p.Name) == want {
+				f.Bindings = append(f.Bindings, WanBinding{
+					Key: b.Key, Label: b.Label, Param: p.Name, Type: p.ValueType, On: strings.TrimSpace(p.Value) == "1",
+				})
+				break
+			}
+		}
+	}
+	if len(f.Bindings) == 0 {
+		return WanFormField{}, false
+	}
+	return f, true
 }
 
 // wanVLANInName 把连接名末尾的 _VID_<n> 换掉（vlan=0 时留空）。

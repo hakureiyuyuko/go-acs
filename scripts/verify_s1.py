@@ -2279,6 +2279,55 @@ def main():
         _st, loc = post_form("/devices/%d/wan" % wid, {"conn_0": "1", "c0_vlan": "5000"})
         check("非法 VLAN 被拦下（err=1）", "err=1" in loc, "%s %s" % (_st, loc))
 
+    print("== 42. 新增 / 删除 WAN（AddObject + DeleteObject 真链路）==")
+    sim42 = subprocess.Popen(
+        [sim_bin2, "-acs", CWMP, "-serial", "WANADD-1", "-interval", "2s"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wa = []
+        for _ in range(80):
+            wa = [d for d in api_devices() if d["SerialNumber"] == "WANADD-1"]
+            if wa:
+                break
+            time.sleep(0.3)
+        check("模拟器已纳管", bool(wa), wa)
+        if wa:
+            wid2 = wa[0]["ID"]
+            _st, loc = post_form("/devices/%d/wan/add" % wid2, {
+                "kind": "ip_routed", "service": "INTERNET", "vlan": "42",
+                "addressing": "DHCP", "nat": "1", "bind_Lan1": "1",
+            })
+            check("新增 WAN 请求被接受", _st == 303 and "err=1" not in loc, "%s %s" % (_st, loc))
+
+            base = ""
+            for _ in range(60):
+                d = api_device(wid2)
+                for prm in d.get("params") or []:
+                    n = prm.get("Name", "")
+                    if n.endswith(".X_HW_VLAN") and prm.get("Value") == "42" and "WANConnectionDevice" in n:
+                        base = n[: -len("X_HW_VLAN")]
+                if base:
+                    break
+                time.sleep(0.3)
+            check("新建的连接已写入参数（VLAN=42）", bool(base), base)
+            if base:
+                _st, loc = post_form("/devices/%d/wan/delete" % wid2, {"path": base})
+                check("删除 WAN 请求被接受", _st == 303 and "err=1" not in loc, "%s %s" % (_st, loc))
+                gone = False
+                for _ in range(60):
+                    d = api_device(wid2)
+                    if not any((prm.get("Name") or "").startswith(base) for prm in d.get("params") or []):
+                        gone = True
+                        break
+                    time.sleep(0.3)
+                check("删除后本地参数被清掉", gone, base)
+    finally:
+        sim42.terminate()
+        try:
+            sim42.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            sim42.kill()
+
     print()
     total = _n["pass"] + _n["fail"]
     print(f"结果：通过 {_n['pass']} / 失败 {_n['fail']} / 共 {total}")

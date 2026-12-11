@@ -438,6 +438,14 @@
                          {{if eq $f.Value "1"}}checked{{end}} {{if $f.ReadOnly}}disabled{{end}}>
                   <span>{{if eq $f.Value "1"}}{{T "已启用"}}{{else}}{{T "已关闭"}}{{end}}</span>
                 </label>
+              {{else if eq $f.Kind "bindgroup"}}
+                {{range $b := $f.Bindings}}
+                <input type="hidden" name="h_c{{$i}}_bind_{{$b.Key}}" value="1">
+                <label class="chk" style="margin-right:10px">
+                  <input type="checkbox" name="c{{$i}}_bind_{{$b.Key}}" value="1" {{if $b.On}}checked{{end}}>
+                  <span>{{$b.Label}}</span>
+                </label>
+                {{end}}
               {{else if eq $f.Kind "select"}}
                 <select name="c{{$i}}_{{$f.Key}}" {{if $f.ReadOnly}}disabled{{end}}>
                   {{range $o := $f.Options}}
@@ -459,6 +467,101 @@
         </div>
         {{end}}
         <button type="submit">{{T "下发修改"}}</button>
+      </form>
+
+      <h4 style="margin-top:22px">{{T "删除 WAN"}}</h4>
+      <div class="hint" style="margin-bottom:8px">
+        {{T "删除会立即下发到设备（整条连接，含它的 VLAN / 绑定配置）；删错可能导致断网。"}}
+      </div>
+      <form method="post" action="/devices/{{.Device.ID}}/wan/delete"
+            data-confirm='{{T "确定要删除这条 WAN 连接吗？设备上会立刻删除它，正在用的上网/IPTV 业务会中断。"}}'
+            style="margin-bottom:18px">
+        {{range .WanForms}}
+        <button type="submit" name="path" value="{{.Link.Path}}" class="danger" style="margin:0 6px 6px 0">
+          {{T "删除"}} {{if .Link.Name}}{{TS .Link.Name}}{{else}}{{.Link.Path}}{{end}}
+        </button>
+        {{end}}
+      </form>
+
+      <h4>{{T "新增 WAN"}}</h4>
+      <div class="hint" style="margin-bottom:8px">
+        {{T "会走 TR-069 的 AddObject 两步建对象，再下发参数；设备不支持 AddObject 时任务会失败并显示错误码。"}}
+      </div>
+      <form method="post" action="/devices/{{.Device.ID}}/wan/add" class="wform"
+            data-confirm='{{T "确定新建这条 WAN 吗？设备会立刻开始拨号。"}}'>
+        <div class="wrow">
+          <div class="wlabel">{{T "连接类型"}}</div>
+          <div class="winput">
+            <select name="kind">
+              <option value="ip_routed">{{T "IP 路由（DHCP / 静态）"}}</option>
+              <option value="ip_bridged">{{T "IP 桥接"}}</option>
+              <option value="ppp_routed">{{T "PPPoE 路由"}}</option>
+              <option value="ppp_bridged">{{T "PPPoE 桥接"}}</option>
+            </select>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "服务类型"}}</div>
+          <div class="winput">
+            <select name="service">
+              <option value="INTERNET">INTERNET</option>
+              <option value="TR069">TR069</option>
+              <option value="TR069_INTERNET">TR069_INTERNET</option>
+              <option value="IPTV">IPTV</option>
+              <option value="VOIP">VOIP</option>
+              <option value="OTHER">OTHER</option>
+            </select>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">VLAN</div>
+          <div class="winput">
+            <input type="number" name="vlan" value="0" min="0" max="4094">
+            <div class="hint">{{T "0 = 不打 VLAN 标签"}}</div>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "连接名称"}}</div>
+          <div class="winput">
+            <input type="text" name="name" value="" placeholder='{{T "留空自动生成，如 3_INTERNET_R_VID_41"}}'>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "寻址方式"}}</div>
+          <div class="winput">
+            <select name="addressing">
+              <option value="DHCP">DHCP</option>
+              <option value="Static">{{T "静态"}}</option>
+            </select>
+            <div class="hint">{{T "仅 IP 路由/桥接用；PPPoE 由拨号协商"}}</div>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "PPPoE 用户名"}}</div>
+          <div class="winput"><input type="text" name="username" value=""></div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "PPPoE 密码"}}</div>
+          <div class="winput"><input type="password" name="password" value=""></div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "启用 NAT"}}</div>
+          <div class="winput">
+            <label class="chk"><input type="checkbox" name="nat" value="1" checked><span>{{T "已启用"}}</span></label>
+          </div>
+        </div>
+        <div class="wrow">
+          <div class="wlabel">{{T "接口绑定"}}</div>
+          <div class="winput">
+            {{range $b := .WanBindingKeys}}
+            <label class="chk" style="margin-right:10px">
+              <input type="checkbox" name="bind_{{$b.Key}}" value="1">
+              <span>{{$b.Label}}</span>
+            </label>
+            {{end}}
+          </div>
+        </div>
+        <button type="submit">{{T "新建"}}</button>
       </form>
     </div>
   </div>

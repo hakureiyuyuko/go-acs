@@ -44,6 +44,10 @@ type Controller interface {
 	Reboot(deviceID int64) error
 	// SetParameters 下发 SetParameterValues（改 WiFi 名字/密码/开关等）。
 	SetParameters(deviceID int64, params []store.Param) error
+	// CreateWAN 新建一条 WAN 连接（AddObject 两步 + 下发参数）。
+	CreateWAN(deviceID int64, plan store.WANPlan) error
+	// DeleteWAN 删除一条 WAN 连接（整块 WANConnectionDevice 实例）。
+	DeleteWAN(deviceID int64, objectName string) error
 }
 
 // Server 是界面服务。
@@ -163,6 +167,8 @@ func Register(mux *http.ServeMux, st *store.Store, ctrl Controller, opt Options)
 	mux.HandleFunc("GET /devices/{id}/wifi/{inst}", guard(s.handleWifiEdit))
 	mux.HandleFunc("POST /devices/{id}/wifi/{inst}", guard(s.handleWifiSave))
 	mux.HandleFunc("POST /devices/{id}/wan", guard(s.handleWanSave))
+	mux.HandleFunc("POST /devices/{id}/wan/add", guard(s.handleWanAdd))
+	mux.HandleFunc("POST /devices/{id}/wan/delete", guard(s.handleWanDelete))
 	mux.HandleFunc("GET /api/devices", guard(s.apiDevices))
 	mux.HandleFunc("GET /api/devices/{id}", guard(s.apiDevice))
 	mux.HandleFunc("POST /api/devices/{id}/fetch", guard(s.apiFetch))
@@ -680,6 +686,7 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		"HasWan":             hasWan,
 		"WanConnected":       wanConnCount(wan),
 		"WanForms":           wanForms,
+		"WanBindingKeys":     wanBindingKeys,
 		"Diag":               diag,
 		"DiagHost":           diagHost,
 		"DiagIface":          diagIface,
@@ -883,6 +890,26 @@ func (s *Server) handleWanSave(w http.ResponseWriter, r *http.Request) {
 		var changed []store.Param
 		changedKey := map[string]bool{}
 		for _, f := range fields {
+			// 接口绑定：一行多个复选框，逐个比对
+			if f.Kind == "bindgroup" {
+				for _, b := range f.Bindings {
+					k := "c" + idx + "_bind_" + b.Key
+					if r.Form.Get("h_"+k) == "" {
+						continue // 没渲染出来
+					}
+					on := r.Form.Get(k) != ""
+					if on == b.On {
+						continue
+					}
+					v := "0"
+					if on {
+						v = "1"
+					}
+					changed = append(changed, store.Param{Name: b.Param, Value: v, ValueType: b.Type})
+					changedKey["bindings"] = true
+				}
+				continue
+			}
 			if f.ReadOnly {
 				continue
 			}
@@ -926,7 +953,7 @@ func (s *Server) handleWanSave(w http.ResponseWriter, r *http.Request) {
 				if err != nil || n < 68 || n > 9000 {
 					bad = "MTU 超出合理范围（68–9000）"
 				}
-			case "conn_type", "addressing":
+			case "conn_type", "addressing", "service":
 				if v != "" && !hasOption(f.Options, v) {
 					bad = "「" + f.Label + "」只能从设备给的可选值里选"
 				}
@@ -980,6 +1007,138 @@ func (s *Server) handleWanSave(w http.ResponseWriter, r *http.Request) {
 	}
 	msg := fmt.Sprintf("已入队 %d 个 WAN 参数的修改（SetParameterValues）；任务会主动唤醒设备下发，结果在下面的任务列表里。", len(sets))
 	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+// wanServiceOptions 是「服务类型」（X_HW_SERVICELIST）的候选值。
+//
+// 华为把业务类型写在连接名里（INTERNET / TR069 / IPTV…），也同步在 X_HW_SERVICELIST；
+// TR069_INTERNET 这种组合值是运营商定制里常见的。
+var wanServiceOptions = []string{"INTERNET", "TR069", "TR069_INTERNET", "IPTV", "VOIP", "OTHER"}
+
+// wanBindingKeys 是华为 X_HW_LANBIND 下的绑定项（LAN 口 + SSID），按界面顺序。
+// WanBindingKey 是「接口绑定」的一个候选（模板里要能访问，所以字段导出）。
+type WanBindingKey struct {
+	Key   string
+	Label string
+}
+
+var wanBindingKeys = []WanBindingKey{
+	{"Lan1", "LAN1"}, {"Lan2", "LAN2"}, {"Lan3", "LAN3"}, {"Lan4", "LAN4"},
+	{"SSID1", "SSID1"}, {"SSID2", "SSID2"}, {"SSID3", "SSID3"}, {"SSID4", "SSID4"},
+	{"SSID5", "SSID5"}, {"SSID6", "SSID6"}, {"SSID7", "SSID7"}, {"SSID8", "SSID8"},
+}
+
+// handleWanAdd 处理「新增 WAN」：校验后交给控制层走 AddObject 两步 + 下发参数。
+func (s *Server) handleWanAdd(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	back := "/devices/" + strconv.FormatInt(id, 10)
+	if _, err := s.store.GetDevice(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "表单解析失败", http.StatusBadRequest)
+		return
+	}
+	fail := func(msg string) {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg)+"&err=1", http.StatusSeeOther)
+	}
+
+	kind := strings.TrimSpace(r.FormValue("kind"))
+	switch kind {
+	case "ip_routed", "ip_bridged", "ppp_routed", "ppp_bridged":
+	default:
+		fail("连接类型不合法")
+		return
+	}
+	service := strings.ToUpper(strings.TrimSpace(r.FormValue("service")))
+	if service == "" {
+		service = "INTERNET"
+	}
+	okSvc := false
+	for _, v := range wanServiceOptions {
+		if v == service {
+			okSvc = true
+		}
+	}
+	if !okSvc {
+		fail("服务类型不合法")
+		return
+	}
+	vlan, err := strconv.Atoi(strings.TrimSpace(r.FormValue("vlan")))
+	if err != nil {
+		vlan = 0
+	}
+	if vlan < 0 || vlan > 4094 {
+		fail("VLAN 必须是 0–4094 的整数")
+		return
+	}
+	addr := strings.TrimSpace(r.FormValue("addressing"))
+	if addr != "Static" {
+		addr = "DHCP"
+	}
+	bindings := map[string]bool{}
+	for _, b := range wanBindingKeys {
+		bindings[b.Key] = r.FormValue("bind_"+b.Key) != ""
+	}
+	plan := store.WANPlan{
+		Kind:       kind,
+		Service:    service,
+		VLAN:       vlan,
+		Name:       strings.TrimSpace(r.FormValue("name")),
+		Addressing: addr,
+		Username:   strings.TrimSpace(r.FormValue("username")),
+		Password:   r.FormValue("password"),
+		NAT:        r.FormValue("nat") != "",
+		Bindings:   bindings,
+	}
+	if s.ctrl == nil {
+		http.Error(w, "未接入控制接口", http.StatusInternalServerError)
+		return
+	}
+	if err := s.ctrl.CreateWAN(id, plan); err != nil {
+		fail("新建失败：" + err.Error())
+		return
+	}
+	msg := fmt.Sprintf("已开始新建 WAN（%s / %s / VLAN %d）：建对象 → 建连接 → 下发参数，结果在下面的任务列表里。",
+		kind, service, vlan)
+	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+// handleWanDelete 处理「删除这条 WAN」：只允许删 WANConnectionDevice 实例（控制层还会再校验一遍）。
+func (s *Server) handleWanDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	back := "/devices/" + strconv.FormatInt(id, 10)
+	if _, err := s.store.GetDevice(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "表单解析失败", http.StatusBadRequest)
+		return
+	}
+	path := strings.TrimSpace(r.FormValue("path"))
+	if path == "" || !strings.HasSuffix(path, ".") {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape("缺少要删除的连接路径")+"&err=1", http.StatusSeeOther)
+		return
+	}
+	if s.ctrl == nil {
+		http.Error(w, "未接入控制接口", http.StatusInternalServerError)
+		return
+	}
+	if err := s.ctrl.DeleteWAN(id, path); err != nil {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape("删除失败："+err.Error())+"&err=1", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, back+"?msg="+url.QueryEscape("已入队删除 "+path+"；设备确认后本地的连接参数也会一起清掉。"), http.StatusSeeOther)
 }
 
 // deviceAndInst 解析路径里的设备 ID 与无线实例号。

@@ -24,6 +24,8 @@ type stubCtrl struct {
 	rebootErr error         // 非 nil 时 Reboot 返回这个错
 	sets      []store.Param // 最近一次 SetParameters 收到的参数
 	setsErr   error
+	wanPlan   *store.WANPlan // 最近一次 CreateWAN 收到的计划
+	wanDelete string         // 最近一次 DeleteWAN 收到的路径
 }
 
 func (c *stubCtrl) RequestRefresh(int64) error { return nil }
@@ -40,6 +42,17 @@ func (c *stubCtrl) SetParameters(_ int64, p []store.Param) error {
 	c.sets = p
 	return nil
 }
+func (c *stubCtrl) CreateWAN(_ int64, plan store.WANPlan) error {
+	p := plan
+	c.wanPlan = &p
+	return nil
+}
+
+func (c *stubCtrl) DeleteWAN(_ int64, objectName string) error {
+	c.wanDelete = objectName
+	return nil
+}
+
 func (c *stubCtrl) Diagnose(_ int64, host string, count int, iface string) error {
 	c.diagHost, c.diagCount, c.diagIface = host, count, iface
 	return nil

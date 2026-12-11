@@ -1917,3 +1917,61 @@ PPPoE 的账号密码在 `WANPPPConnection.{j}.Username/Password`（device 9 实
   `TestHandleWanSave`（弹窗渲染、只发改动、VLAN 联动名字、非法 VLAN/连接类型拦截、只读字段不下发）；
 - `verify-s1.sh` 第 41 节 10 项（真实模拟器：按钮/弹窗/字段 → 改 VLAN → 入队任务含
   `X_HW_VLAN=42` 与 `_VID_42` → 非法 VLAN 被拦）→ **415/0**。
+
+## 新增 / 删除 WAN 与接口绑定（2026-12-11，用户提）
+
+### 设备能力探测（HN8145X6N 真机）
+
+先补了两个之前没进表单的参数组：
+
+- **服务类型**：`X_HW_SERVICELIST`（`INTERNET` / `TR069`），和连接名里的业务段一致；
+- **接口绑定**：`X_HW_LANBIND.Lan{1..4}Enable`、`X_HW_LANBIND.SSID{1..8}Enable`
+  （每个都是 0/1，可写）。实例 1（上网）绑了 `SSID1`+`SSID5`，实例 2（TR069）全关。
+
+增删对象走 TR-069 的 `AddObject` / `DeleteObject`，这台设备**支持**（实测）：
+
+| 步骤 | 结果 |
+| --- | --- |
+| `AddObject ...WANConnectionDevice.` | 返回实例 3（空对象，0 个 IP/PPP 连接） |
+| `AddObject ...WANConnectionDevice.3.WANIPConnection.` | 返回实例 1，自动生成名字 `3_INTERNET_R_VID_1`，`ConnectionStatus=Connecting` |
+| `SetParameterValues`（VLAN/服务/绑定/NAT/寻址） | Status=0，随后 `Connected`，拿到 `192.168.50.165` |
+| `DeleteObject ...WANConnectionDevice.3.` | 删除成功 |
+
+**最关键的实测**：按照用户的建议，把 8145X6N 的**上网 WAN（WANConnectionDevice.1）真删了再重建**：
+删除后用同样的参数（`1_INTERNET_R_VID_` / VLAN 0 / DHCP / INTERNET / SSID1+SSID5 绑定 / NAT）
+重新建了 WCD.1 + WANIPConnection.1，设备重新拨号成功（`Connected`，新 IP 192.168.50.163）。
+ACS 的管理通道走的是 WANConnectionDevice.2（`192.168.50.164`），所以全程没掉线。
+
+### 实现
+
+**CWMP 层**（`internal/cwmp`）：
+
+- 新增任务类型 `AddObject` / `DeleteObject`，请求体 `AddObjectBody` / `DeleteObjectBody`；
+- `handleAddObjectResponse` 取 `InstanceNumber`，`handleDeleteObjectResponse` 成功后
+  **立刻删本地该前缀的参数**（`store.DeleteParamsPrefix`），界面不用等下一次枚举；
+- `CreateWAN` 是一条三步链（同一会话内接着下发）：
+  1. `AddObject WANConnectionDevice.`；
+  2. 拿到 N 后 `AddObject WANConnectionDevice.N.WANIPConnection.|PPPConnection.`；
+  3. 拿到 M 后 `SetParameterValues` 到具体字段，再排一条 GPN 把这棵新连接读回本地。
+  连接名留空时按华为惯例生成 `<N>_<服务>_<R|B>_VID_<vlan>`；
+- `DeleteWAN` 只接受两种路径：整块 `WANConnectionDevice.<n>.` 或单条
+  `...WANIPConnection.<m>.`（正则白名单），其它（尤其整棵 WANDevice）一律拒绝。
+
+**界面**：
+
+- 「编辑 WAN」弹窗新增：服务类型下拉、接口绑定（LAN1–4 / SSID1–8 复选框）、
+  每条连接一个「删除」按钮（独立表单，二次确认）、底部「新增 WAN」表单
+  （连接类型 IP 路由/桥接、PPPoE 路由/桥接 + 服务类型 + VLAN + 名称 + 寻址 +
+  PPPoE 账号密码 + NAT + 绑定）；
+- 只读参数仍是禁用；**设备没报的字段不出**；
+- 新增/删除都走任务队列，由派发器主动唤醒设备。
+
+### 验收
+
+- 单测：`TestWanDeletePathRe`（路径白名单）、`TestCreateWANEnqueuesChain`（IP 链路的载荷与
+  自动命名）、`TestCreateWANPPP`（PPP 不带 AddressingType）、
+  `TestHandleWanAdd` / `TestHandleWanDelete` / `TestHandleWanSaveBindingsAndService`；
+- 模拟器 `cpesim` 增加了 `AddObject` / `DeleteObject`（建实例占位 / 删前缀参数）；
+- `verify-s1.sh` 第 42 节 5 项（真链路：新增 → 参数里出现 VLAN=42 → 删除 → 本地清理）→ **420/0**；
+- 真机页面（库副本）渲染确认：新增表单 12 个绑定项、每条连接 11 个字段 + 绑定，
+  无模板错误。

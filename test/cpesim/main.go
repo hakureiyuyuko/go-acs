@@ -22,6 +22,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -958,6 +959,10 @@ func (s *simulator) handle(m *cwmp.Node) (string, error) {
 		return s.setParameterValues(m), nil
 	case "GetRPCMethods":
 		return s.getRPCMethods(), nil
+	case "AddObject":
+		return s.addObject(m), nil
+	case "DeleteObject":
+		return s.deleteObject(m), nil
 	case "Reboot":
 		log.Printf("收到 Reboot（CommandKey=%s），模拟重启", m.ChildText("CommandKey"))
 		return `<cwmp:RebootResponse/>`, nil
@@ -1360,4 +1365,48 @@ func parseDigestParams(s string) map[string]string {
 func md5hexSim(s string) string {
 	sum := md5.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+// addObject 模拟 TR-069 的 AddObject：在对象前缀下建一个新实例。
+// 只给实例号一个占位参数，后续 SetParameterValues 会把真正的值填进去。
+func (s *simulator) addObject(m *cwmp.Node) string {
+	obj := strings.TrimSpace(m.ChildText("ObjectName"))
+	if !strings.HasSuffix(obj, ".") {
+		return faultBody(9007, "ObjectName must end with a dot")
+	}
+	re := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(obj) + `(\d+)\.`)
+	maxInst := 0
+	for k := range s.params {
+		if mm := re.FindStringSubmatch(k); mm != nil {
+			if n, err := strconv.Atoi(mm[1]); err == nil && n > maxInst {
+				maxInst = n
+			}
+		}
+	}
+	inst := maxInst + 1
+	key := fmt.Sprintf("%s%d.", obj, inst)
+	s.params[key] = ""
+	s.types[key] = "string"
+	log.Printf("  AddObject %s → 实例 %d", obj, inst)
+	return `<cwmp:AddObjectResponse><InstanceNumber>` + strconv.Itoa(inst) +
+		`</InstanceNumber><Status>0</Status></cwmp:AddObjectResponse>`
+}
+
+// deleteObject 模拟 DeleteObject：把该前缀下的参数全部删掉。
+func (s *simulator) deleteObject(m *cwmp.Node) string {
+	obj := strings.TrimSpace(m.ChildText("ObjectName"))
+	if !strings.HasSuffix(obj, ".") {
+		return faultBody(9007, "ObjectName must end with a dot")
+	}
+	low := strings.ToLower(obj)
+	n := 0
+	for k := range s.params {
+		if strings.HasPrefix(strings.ToLower(k), low) {
+			delete(s.params, k)
+			delete(s.types, k)
+			n++
+		}
+	}
+	log.Printf("  DeleteObject %s → 删除 %d 个参数", obj, n)
+	return `<cwmp:DeleteObjectResponse><Status>0</Status></cwmp:DeleteObjectResponse>`
 }

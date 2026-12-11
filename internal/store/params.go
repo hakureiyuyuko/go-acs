@@ -330,3 +330,19 @@ func allDigits(s string) bool {
 	}
 	return true
 }
+
+// DeleteParamsPrefix 直接删掉某个对象前缀下的本地参数（设备已经删除该对象时用）。
+// 返回删掉的行数。prefix 需带结尾的点，大小写不敏感。
+func (s *Store) DeleteParamsPrefix(deviceID int64, prefix string) (int, error) {
+	if !strings.HasSuffix(prefix, ".") {
+		prefix += "."
+	}
+	res, err := s.db.Exec(
+		`DELETE FROM device_params WHERE device_id = ? AND lower(name) LIKE lower(?)`,
+		deviceID, prefix+"%")
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}

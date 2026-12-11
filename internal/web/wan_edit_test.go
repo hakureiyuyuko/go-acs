@@ -32,6 +32,10 @@ func wanTestParams() []store.Param {
 		mk(ip+"DefaultGateway", "192.168.50.1", "string", true),
 		mk(ip+"DNSServers", "192.168.50.1", "string", true),
 		mk(ip+"MaxMTUSize", "1500", "unsignedInt", true),
+		mk(ip+"X_HW_SERVICELIST", "INTERNET", "string", true),
+		mk(ip+"X_HW_LANBIND.Lan1Enable", "0", "unsignedInt", true),
+		mk(ip+"X_HW_LANBIND.SSID1Enable", "1", "unsignedInt", true),
+		mk(ip+"X_HW_LANBIND.SSID5Enable", "1", "unsignedInt", true),
 
 		mk(ppp+"Enable", "1", "boolean", true),
 		mk(ppp+"Name", "2_IPTV_B_VID_3140", "string", true),
@@ -60,7 +64,7 @@ func TestWanForm(t *testing.T) {
 		byKey[f.Key] = f
 	}
 	for _, want := range []string{"enable", "name", "vlan", "conn_type", "addressing", "nat",
-		"mask", "gateway", "dns", "mtu"} {
+		"mask", "gateway", "dns", "mtu", "service", "bindings"} {
 		if _, ok := byKey[want]; !ok {
 			t.Errorf("IP 连接缺少字段 %q", want)
 		}
@@ -79,6 +83,16 @@ func TestWanForm(t *testing.T) {
 	}
 	if byKey["vlan"].Type != "unsignedInt" {
 		t.Errorf("VLAN 的 xsi:type 应是 unsignedInt，得到 %q", byKey["vlan"].Type)
+	}
+	if got := byKey["service"].Options; len(got) < 3 || got[0].Value != "INTERNET" {
+		t.Errorf("服务类型候选不对：%+v", got)
+	}
+	bind := byKey["bindings"]
+	if bind.Kind != "bindgroup" || len(bind.Bindings) != 3 {
+		t.Fatalf("接口绑定应收到 3 项，得到 %+v", bind)
+	}
+	if bind.Bindings[2].Key != "SSID5" || !bind.Bindings[2].On {
+		t.Errorf("绑定项解析不对：%+v", bind.Bindings)
 	}
 
 	// PPP 连接：有用户名/密码，没有 AddressingType
@@ -145,7 +159,8 @@ func TestHandleWanSave(t *testing.T) {
 	page := httptest.NewRecorder()
 	mux.ServeHTTP(page, httptest.NewRequest("GET", "/devices/"+strconv.FormatInt(id, 10), nil))
 	body := page.Body.String()
-	for _, want := range []string{"编辑 WAN", `id="wan-edit"`, `name="c0_vlan"`, `name="c0_name"`, `name="c1_password"`} {
+	for _, want := range []string{"编辑 WAN", `id="wan-edit"`, `name="c0_vlan"`, `name="c0_name"`, `name="c1_password"`,
+		`name="c0_bind_SSID5"`, `name="kind"`, `name="service"`, "新增 WAN", "删除 WAN"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("详情页缺少 %q", want)
 		}
@@ -219,5 +234,153 @@ func TestHandleWanSave(t *testing.T) {
 	w = post(url.Values{"conn_0": {"1"}, "c0_ip": {"10.0.0.9"}})
 	if len(ctrl.sets) != 0 {
 		t.Errorf("只读字段不该下发，得到 %+v", ctrl.sets)
+	}
+}
+
+// 「接口绑定」勾选变化要单独下发（X_HW_LANBIND.*），服务类型同理。
+func TestHandleWanSaveBindingsAndService(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "acs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, _, _ := st.UpsertDevice(&store.Device{OUI: "001122", ProductClass: "HN8145X6N", SerialNumber: "WAN-2"})
+	if err := st.UpsertParams(id, wanTestParams(), "getvalues"); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := &stubCtrl{}
+	mux := http.NewServeMux()
+	if err := Register(mux, st, ctrl, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/devices/"+strconv.FormatInt(id, 10)+"/wan",
+			strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	base := "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1."
+
+	// SSID5 原来是 1，这次不勾 → 下发 0；服务类型 INTERNET → IPTV
+	ctrl.sets = nil
+	w := post(url.Values{
+		"conn_0":          {"1"},
+		"h_c0_bind_SSID5": {"1"}, // 渲染过，但复选框没勾
+		"c0_service":      {"IPTV"},
+	})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("应 303，得到 %d", w.Code)
+	}
+	got := map[string]string{}
+	for _, p := range ctrl.sets {
+		got[p.Name] = p.Value
+	}
+	if got[base+"X_HW_LANBIND.SSID5Enable"] != "0" {
+		t.Errorf("SSID5 解绑没下发：%+v", ctrl.sets)
+	}
+	if got[base+"X_HW_SERVICELIST"] != "IPTV" {
+		t.Errorf("服务类型没下发：%+v", ctrl.sets)
+	}
+	if len(ctrl.sets) != 2 {
+		t.Errorf("不该多发别的参数：%+v", ctrl.sets)
+	}
+}
+
+// 「新增 WAN」：把表单变成 WANPlan 交给控制层；非法值要拦。
+func TestHandleWanAdd(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "acs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, _, _ := st.UpsertDevice(&store.Device{OUI: "001122", ProductClass: "HN8145X6N", SerialNumber: "WAN-3"})
+	ctrl := &stubCtrl{}
+	mux := http.NewServeMux()
+	if err := Register(mux, st, ctrl, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/devices/"+strconv.FormatInt(id, 10)+"/wan/add",
+			strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(w, req)
+		return w
+	}
+
+	w := post(url.Values{
+		"kind": {"ppp_routed"}, "service": {"INTERNET"}, "vlan": {"41"},
+		"addressing": {"DHCP"}, "username": {"user1"}, "password": {"pw1"},
+		"nat": {"1"}, "bind_Lan1": {"1"}, "bind_SSID5": {"1"},
+	})
+	if w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Fatalf("新增应成功：%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if ctrl.wanPlan == nil {
+		t.Fatal("控制层没收到计划")
+	}
+	p := *ctrl.wanPlan
+	if p.Kind != "ppp_routed" || p.Service != "INTERNET" || p.VLAN != 41 {
+		t.Errorf("计划不对：%+v", p)
+	}
+	if !p.Bindings["Lan1"] || !p.Bindings["SSID5"] || p.Bindings["Lan2"] {
+		t.Errorf("绑定解析不对：%+v", p.Bindings)
+	}
+	if p.Username != "user1" || p.Password != "pw1" || !p.NAT {
+		t.Errorf("账号/NAT 不对：%+v", p)
+	}
+
+	// 非法 VLAN
+	ctrl.wanPlan = nil
+	w = post(url.Values{"kind": {"ip_routed"}, "vlan": {"5000"}})
+	if !strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Errorf("非法 VLAN 应报错：%q", w.Header().Get("Location"))
+	}
+	if ctrl.wanPlan != nil {
+		t.Error("非法输入不该调用控制层")
+	}
+
+	// 非法连接类型
+	w = post(url.Values{"kind": {"bogus"}, "vlan": {"0"}})
+	if !strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Errorf("非法类型应报错：%q", w.Header().Get("Location"))
+	}
+}
+
+// 「删除 WAN」：路径交给控制层（真正的白名单校验在 cwmp 里再做一遍）。
+func TestHandleWanDelete(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "acs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, _, _ := st.UpsertDevice(&store.Device{OUI: "001122", ProductClass: "HN8145X6N", SerialNumber: "WAN-4"})
+	ctrl := &stubCtrl{}
+	mux := http.NewServeMux()
+	if err := Register(mux, st, ctrl, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/devices/"+strconv.FormatInt(id, 10)+"/wan/delete",
+			strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	path := "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2."
+	w := post(url.Values{"path": {path}})
+	if w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Fatalf("删除应成功：%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if ctrl.wanDelete != path {
+		t.Errorf("控制层收到的路径 = %q", ctrl.wanDelete)
+	}
+
+	w = post(url.Values{})
+	if !strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Errorf("缺 path 应报错：%q", w.Header().Get("Location"))
 	}
 }

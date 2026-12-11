@@ -30,6 +30,10 @@ const (
 	TaskSetParameterValues = "SetParameterValues"
 	TaskGetRPCMethods      = "GetRPCMethods"
 	TaskReboot             = "Reboot"
+	// TaskAddObject / TaskDeleteObject：增删对象实例（目前用于新增/删除 WAN 连接）。
+	// 设备得支持这两个 RPC —— 不支持会回 9000 系错误码，任务被标失败。
+	TaskAddObject    = "AddObject"
+	TaskDeleteObject = "DeleteObject"
 
 	// TaskDiagnostics 是一次 ping 诊断。它跟其它任务不同：
 	// SetParameterValues 只是第一步（让设备开始跑），结果要等设备回报，
@@ -107,6 +111,33 @@ type rebootPayload struct {
 	CommandKey string `json:"command_key"`
 }
 
+// addObjectPayload / deleteObjectPayload 是增删对象实例的载荷。
+//
+// ObjectName 按 TR-069 惯例以点结尾（如 ...WANConnectionDevice.）；
+// ParameterKey 留空时由我们生成。
+type addObjectPayload struct {
+	ObjectName   string `json:"object_name"`
+	ParameterKey string `json:"parameter_key,omitempty"`
+
+	// Wan 非空表示这是「新建 WAN」流程的一步（见 CreateWAN）：
+	//   Step 1：建 WANConnectionDevice；拿到实例号后自动接 Step 2。
+	//   Step 2：建 WANIPConnection / WANPPPConnection；拿到实例号后自动下发参数。
+	Wan *wanAddPlan `json:"wan,omitempty"`
+}
+
+// wanAddPlan 是「新建 WAN」的链式状态。
+type wanAddPlan struct {
+	Kind   string       `json:"kind"`         // IP / PPP
+	Step   int          `json:"step"`         // 1 / 2
+	CD     int          `json:"cd,omitempty"` // 第 2 步用：WANConnectionDevice 的实例号
+	Values []ParamValue `json:"values"`       // 叶子名（相对连接实例）；Name 的值里可用 {cd} 占位
+}
+
+type deleteObjectPayload struct {
+	ObjectName   string `json:"object_name"`
+	ParameterKey string `json:"parameter_key,omitempty"`
+}
+
 // ACS 自己告诉 CPE「我支持这些 RPC」。
 // 只列本期真正实现了的，避免给 CPE 虚假承诺。
 var supportedRPCs = []string{
@@ -114,6 +145,8 @@ var supportedRPCs = []string{
 	"GetParameterValues",
 	"GetParameterNames",
 	"SetParameterValues",
+	"AddObject",
+	"DeleteObject",
 	"Reboot",
 }
 
@@ -1236,6 +1269,10 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, sess *Session,
 		s.onGetParameterNamesResponse(w, sess, env, m)
 	case "SetParameterValuesResponse":
 		s.onSimpleResponse(w, sess, m, "设置参数成功")
+	case "AddObjectResponse":
+		s.handleAddObjectResponse(w, sess, m)
+	case "DeleteObjectResponse":
+		s.handleDeleteObjectResponse(w, sess, m)
 	case "RebootResponse":
 		// 设备只是“接受”了重启；随后它会自己断线重启，重连时带 1 BOOT。
 		s.onSimpleResponse(w, sess, m, "设备已接受重启指令，正在重启…")
@@ -1968,6 +2005,69 @@ func (s *Server) handleSetParameterValuesResponse(w http.ResponseWriter, sess *S
 	s.dispatchNextTask(w, sess)
 }
 
+// handleAddObjectResponse 处理 AddObject 的回执。
+//
+// 设备会在 InstanceNumber 里告诉你新实例号（Status=0 时有效）。我们把实例号写进任务结果，
+// 界面上能看到；后续要改这个新实例的参数，得等下一次 GetParameterNames 把它枚举出来。
+func (s *Server) handleAddObjectResponse(w http.ResponseWriter, sess *Session, m *Node) {
+	status := strings.TrimSpace(m.ChildText("Status"))
+	inst := strings.TrimSpace(m.ChildText("InstanceNumber"))
+
+	var p addObjectPayload
+	if t, ok := s.pendingTask(sess); ok {
+		_ = json.Unmarshal([]byte(t.Payload), &p)
+	}
+
+	if status != "" && status != "0" {
+		s.log.Warn("创建对象失败", "device_id", sess.DeviceID, "status", status)
+		s.failTask(sess, "设备拒绝创建对象（错误码 "+status+"）")
+		s.dispatchNextTask(w, sess)
+		return
+	}
+	note := "已创建实例"
+	if inst != "" {
+		note += " " + inst
+	}
+	s.finishTask(sess, note)
+
+	// 「新建 WAN」：这一步只是建了 WANConnectionDevice / 连接对象，接着往下走
+	if p.Wan != nil && sess.DeviceID != 0 {
+		n, _ := strconv.Atoi(inst)
+		if n > 0 && s.continueWanAdd(sess, p.Wan, n) {
+			s.dispatchNextTask(w, sess)
+			return
+		}
+	}
+	s.dispatchNextTask(w, sess)
+}
+
+// handleDeleteObjectResponse 处理 DeleteObject 的回执。
+func (s *Server) handleDeleteObjectResponse(w http.ResponseWriter, sess *Session, m *Node) {
+	status := strings.TrimSpace(m.ChildText("Status"))
+	if status != "" && status != "0" {
+		s.log.Warn("删除对象失败", "device_id", sess.DeviceID, "status", status)
+		s.failTask(sess, "设备拒绝删除对象（错误码 "+status+"）")
+		s.dispatchNextTask(w, sess)
+		return
+	}
+
+	// 设备上已经没了，本地参数也要立刻清掉，否则界面会继续显示这条连接。
+	if t, ok := s.pendingTask(sess); ok {
+		var p deleteObjectPayload
+		if json.Unmarshal([]byte(t.Payload), &p) == nil && strings.TrimSpace(p.ObjectName) != "" {
+			if n, err := s.store.DeleteParamsPrefix(sess.DeviceID, p.ObjectName); err != nil {
+				s.log.Warn("删除对象后清理本地参数失败", "device_id", sess.DeviceID, "err", err)
+			} else if n > 0 {
+				s.log.Info("删除对象：清掉本地残留参数",
+					"device_id", sess.DeviceID, "object", p.ObjectName, "deleted", n)
+			}
+		}
+	}
+
+	s.finishTask(sess, "对象已删除")
+	s.dispatchNextTask(w, sess)
+}
+
 // refreshWiFiAfterWrite 写入无线参数后，排一轮「重采无线概况」。
 // 延后到下一轮会话：无线参数可能异步生效，等下一轮拿到的才是生效后的值。
 func (s *Server) refreshWiFiAfterWrite(sess *Session, vals []ParamValue) {
@@ -2258,6 +2358,34 @@ func buildTaskBody(t *store.Task) (string, error) {
 			key = newRPCID()
 		}
 		return SetParameterValuesBody(p.Values, key), nil
+
+	case TaskAddObject:
+		var p addObjectPayload
+		if err := json.Unmarshal([]byte(t.Payload), &p); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(p.ObjectName) == "" {
+			return "", fmt.Errorf("没有要创建的 ObjectName")
+		}
+		key := p.ParameterKey
+		if key == "" {
+			key = newRPCID()
+		}
+		return AddObjectBody(p.ObjectName, key), nil
+
+	case TaskDeleteObject:
+		var p deleteObjectPayload
+		if err := json.Unmarshal([]byte(t.Payload), &p); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(p.ObjectName) == "" {
+			return "", fmt.Errorf("没有要删除的 ObjectName")
+		}
+		key := p.ParameterKey
+		if key == "" {
+			key = newRPCID()
+		}
+		return DeleteObjectBody(p.ObjectName, key), nil
 
 	case TaskDiagnostics:
 		var p diagPayload
