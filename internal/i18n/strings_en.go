@@ -159,6 +159,7 @@ func init() {
 		// ---- 概览 ----
 		"设备列表 · 轻量 TR-069 ACS": "Devices · Lightweight TR-069 ACS",
 		"设备列表":                 "Devices",
+		"设备详情":                 "Device details",
 		"概览":                   "Overview",
 		"已纳管设备":                "Managed devices",
 		"在线":                   "Online",

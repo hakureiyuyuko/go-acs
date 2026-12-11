@@ -22,10 +22,10 @@
 </script>
 </head>
 <body>
-<header class="top">
+<header class="top appbar">
   <h1>{{T "轻量 TR-069 ACS"}}</h1>
+  <span class="appbar-tag">ACS</span>
   <div class="spacer"></div>
-  <a class="ghost" href="/settings">{{T "设置"}}</a>
   <button id="autorefresh" class="ghost" type="button" aria-pressed="false"
           title='{{T "每 5 秒自动刷新本页（开关状态与设备列表页共享）"}}'>{{T "自动刷新 5s：关"}}</button>
   <button id="theme-toggle" class="ghost" type="button" title='{{T "切换日间 / 夜间模式"}}'>{{T "主题"}}</button>
@@ -35,7 +35,16 @@
   {{end}}
 </header>
 
-<main>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="side-group">{{T "TR-069 管理"}}</div>
+    <a class="side-link" href="/">{{T "设备列表"}}</a>
+    <a class="side-link active" href="/devices/{{.Device.ID}}">{{T "设备详情"}}</a>
+    <div class="side-group">{{T "系统"}}</div>
+    <a class="side-link" href="/settings">{{T "系统设置"}}</a>
+  </aside>
+
+  <main class="content">
   <div class="crumb"><a href="/">{{T "设备列表"}}</a> / {{.Device.DisplayName}}</div>
 
   <div class="cards">
