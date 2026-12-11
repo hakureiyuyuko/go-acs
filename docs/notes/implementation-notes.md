@@ -1861,3 +1861,59 @@ LANDevice 子树 —— 之前没采过，界面上一直没有以太网口，�
 单测：`TestDeleteStaleInstances`（实例 2 vs 20 不会误伤、别的子树不碰）、
 `TestPruneMissingInstances`（消失的清理 / 活着的保留 / 空枚举不动 /
 非实例路径不动 / 根路径不动 / 大小写不同 / 子机嵌套实例）。S1 405/0。
+
+## 编辑 WAN（2026-12-11）：先探测 HN8145X6N，再做弹窗
+
+### 设备侧探测结果（HN8145X6N，192.168.50.22，TR-098）
+
+WAN 对象是 TR-098 标准的两层：
+
+```
+InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{i}.
+  ├── WANIPConnection.{j}.     ← IP_Routed / IP_Bridged（DHCP 或静态地址）
+  └── WANPPPConnection.{j}.    ← PPPoE（IP_Routed / PPPoE_Bridged）
+```
+
+这台机器上实测有 **2 条**：
+
+| 连接 | 名称 | 寻址 | IP | NAT | X_HW_VLAN |
+| --- | --- | --- | --- | --- | --- |
+| WANConnectionDevice.1 | `1_INTERNET_R_VID_` | DHCP | 192.168.50.21 | 开 | 0 |
+| WANConnectionDevice.2 | `2_TR069_R_VID_` | DHCP | 192.168.50.164 | 关 | 0 |
+
+**哪些参数能下发**（GPN 回执里的 `Writable`，这台机器 214 个 WAN 连接参数中绝大多数是 1）：
+
+- 有明确语义、本版开放的（13 个）：`Enable` / `Name` / `ConnectionType` / `AddressingType` /
+  `NATEnabled` / `ExternalIPAddress` / `SubnetMask` / `DefaultGateway` / `DNSServers` /
+  `MaxMTUSize` / `X_HW_VLAN` / PPP 的 `Username` / `Password`；
+- 明确只读、界面上标「只读」：`PossibleConnectionTypes`、`ConnectionStatus`、`Stats.*`、
+  以及 PPP 连接上的 `ExternalIPAddress`（真机 device 9 是只读，由 PPP 协商）；
+- **暂不开放**的私有参数：`X_HW_DHCPOPTION125.*`、`X_HW_ExtendDHCPOPTION60.*`、
+  `X_HW_6RDTunnel.*`、`X_HW_DMZ.*`、`X_HW_IPArp*`、`X_HW_IPv6*` 等 —— 语义不统一、
+  写错影响大，等有明确需求再一个个接。
+
+**VLAN 怎么下发**：华为是 `X_HW_VLAN`（0 = 不打标签），同时**连接名末尾的 `_VID_<n>` 必须一致**。
+实测对照（V271-20，device 9）：`X_HW_VLAN=14` ↔ `1_TR069_INTERNET_R_VID_14`；
+`X_HW_VLAN=3140` ↔ `2_IPTV_B_VID_3140`。所以编辑器里改 VLAN 时会**自动把名字末尾的
+`_VID_` 一起改掉**（用户自己改了名字则以用户为准）。
+
+PPPoE 的账号密码在 `WANPPPConnection.{j}.Username/Password`（device 9 实测用户名
+`clan2307148384`，密码设备不回读，所以表单里密码永远留空 = 不修改）。
+
+### 界面
+
+详情页的「WAN 连接」标题旁边多一个「编辑 WAN」按钮，点开是一个弹窗（复用页面里终端弹窗
+那套 `modal-mask` 机制，`app.js` 在弹窗打开时会跳过 5 秒自动刷新，不会把正在填的表单刷掉）。
+
+- 每条连接一块，字段来自 `WanForm(link, params)`：**设备没报的字段不出**（和 WiFi 编辑一个规矩）；
+- 只读参数显示但禁用，并在标签旁挂「只读」；
+- 提交走 `POST /devices/{id}/wan`，**只下发改过的字段**；没改动就提示「没有检测到改动」；
+- 提交前有二次确认（改 VLAN / 连接类型可能断网或重新拨号）；
+- 写失败/入队失败都会带着错误提示回到详情页。
+
+### 验收
+
+- 单测：`TestWanForm`（字段集合、只读、候选值、PPP 密码不回填）、`TestWanVLANInName`、
+  `TestHandleWanSave`（弹窗渲染、只发改动、VLAN 联动名字、非法 VLAN/连接类型拦截、只读字段不下发）；
+- `verify-s1.sh` 第 41 节 10 项（真实模拟器：按钮/弹窗/字段 → 改 VLAN → 入队任务含
+  `X_HW_VLAN=42` 与 `_VID_42` → 非法 VLAN 被拦）→ **415/0**。

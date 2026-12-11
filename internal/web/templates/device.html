@@ -90,7 +90,7 @@
   </div>
 
   {{if .HasWan}}
-  <h2>WAN {{T "连接"}}</h2>
+  <h2>WAN {{T "连接"}}{{if .WanForms}} <button class="linkbtn" type="button" data-modal="wan-edit">{{T "编辑 WAN"}}</button>{{end}}</h2>
   <div class="hint" style="margin-bottom:10px">
     {{T "共 %d 条连接，已连接 %d 条。" (len .Wan) .WanConnected}}
   </div>
@@ -407,6 +407,61 @@
     </div>
   </div>
   {{end}}
+  {{end}}
+
+  {{/* ---------- 编辑 WAN 弹窗 ---------- */}}
+  {{if .WanForms}}
+  <div class="modal-mask" id="wan-edit" hidden>
+    <div class="modal" style="max-width:880px">
+      <button class="modal-close" type="button" data-modal-close title='{{T "关闭"}}'>✕</button>
+      <h3>{{T "编辑 WAN"}}</h3>
+      <div class="hint" style="margin-bottom:12px">
+        {{T "只下发改过的字段。改 VLAN / 连接类型可能让该连接短暂断开，确认前请确保你知道这个连接是干什么的。"}}
+      </div>
+      <form method="post" action="/devices/{{.Device.ID}}/wan"
+            data-confirm='{{T "确定下发这些 WAN 修改吗？改 VLAN 或连接类型可能让设备断网或重新拨号。"}}'>
+        {{range $i, $w := .WanForms}}
+        <input type="hidden" name="conn_{{$i}}" value="1">
+        <div class="cli-group">
+          <div class="cli-group-head">
+            <span class="mono">{{if $w.Link.Name}}{{TS $w.Link.Name}}{{else}}{{$w.Link.Path}}{{end}}</span>
+            <span class="hint">{{$w.Link.Container}} · {{$w.Link.Path}}</span>
+          </div>
+          {{range $f := $w.Fields}}
+          <div class="wrow">
+            <div class="wlabel">{{TS $f.Label}}{{if $f.ReadOnly}} <span class="badge off">{{T "只读"}}</span>{{end}}</div>
+            <div class="winput">
+              {{if eq $f.Kind "bool"}}
+                <input type="hidden" name="h_c{{$i}}_{{$f.Key}}" value="1">
+                <label class="chk">
+                  <input type="checkbox" name="c{{$i}}_{{$f.Key}}" value="1"
+                         {{if eq $f.Value "1"}}checked{{end}} {{if $f.ReadOnly}}disabled{{end}}>
+                  <span>{{if eq $f.Value "1"}}{{T "已启用"}}{{else}}{{T "已关闭"}}{{end}}</span>
+                </label>
+              {{else if eq $f.Kind "select"}}
+                <select name="c{{$i}}_{{$f.Key}}" {{if $f.ReadOnly}}disabled{{end}}>
+                  {{range $o := $f.Options}}
+                  <option value="{{$o.Value}}" {{if eq $o.Value $f.Value}}selected{{end}}>{{TS $o.Label}}</option>
+                  {{end}}
+                </select>
+              {{else if eq $f.Kind "password"}}
+                <input type="password" name="c{{$i}}_{{$f.Key}}" value=""
+                       placeholder='{{T "为空表示不修改"}}' {{if $f.ReadOnly}}disabled{{end}}>
+              {{else if eq $f.Kind "number"}}
+                <input type="number" name="c{{$i}}_{{$f.Key}}" value="{{$f.Value}}" {{if $f.ReadOnly}}disabled{{end}}>
+              {{else}}
+                <input type="text" name="c{{$i}}_{{$f.Key}}" value="{{$f.Value}}" {{if $f.ReadOnly}}disabled{{end}}>
+              {{end}}
+              {{if $f.Hint}}<div class="hint">{{TS $f.Hint}}</div>{{end}}
+            </div>
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+        <button type="submit">{{T "下发修改"}}</button>
+      </form>
+    </div>
+  </div>
   {{end}}
 </main>
 

@@ -162,6 +162,7 @@ func Register(mux *http.ServeMux, st *store.Store, ctrl Controller, opt Options)
 	mux.HandleFunc("POST /devices/{id}/wifi", guard(s.handleWifi))
 	mux.HandleFunc("GET /devices/{id}/wifi/{inst}", guard(s.handleWifiEdit))
 	mux.HandleFunc("POST /devices/{id}/wifi/{inst}", guard(s.handleWifiSave))
+	mux.HandleFunc("POST /devices/{id}/wan", guard(s.handleWanSave))
 	mux.HandleFunc("GET /api/devices", guard(s.apiDevices))
 	mux.HandleFunc("GET /api/devices/{id}", guard(s.apiDevice))
 	mux.HandleFunc("POST /api/devices/{id}/fetch", guard(s.apiFetch))
@@ -646,6 +647,13 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 	lanEth, hasLanEth := LanEthOverview(params)
 	// WAN 连接：同样，没这类参数就不渲染
 	wan, hasWan := WanOverview(params)
+	// 「编辑 WAN」弹窗：逐条连接生成表单（设备没报的字段不出）
+	wanForms := make([]WanFormView, 0, len(wan))
+	for _, link := range wan {
+		if fs := WanForm(link, params); len(fs) > 0 {
+			wanForms = append(wanForms, WanFormView{Link: link, Fields: fs})
+		}
+	}
 
 	// 关联终端树：主机 + 各子设备。真机上主机自己一台终端都没有，终端全在子光猫上，
 	// 所以「终端数」必须把子设备算进来，而且要点得开、能看出是谁连的。
@@ -671,6 +679,7 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		"Wan":                wan,
 		"HasWan":             hasWan,
 		"WanConnected":       wanConnCount(wan),
+		"WanForms":           wanForms,
 		"Diag":               diag,
 		"DiagHost":           diagHost,
 		"DiagIface":          diagIface,
@@ -829,6 +838,148 @@ func (s *Server) handleWifiSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, back+"?queued="+strconv.Itoa(len(sets)), http.StatusSeeOther)
+}
+
+// handleWanSave 处理「编辑 WAN」弹窗的提交：只把真正变了的字段拼成 SetParameterValues。
+//
+// 和 WiFi 编辑一个规矩：没变的字段不下发。WAN 比 WiFi 更要紧 —— 改错可能直接断网，
+// 少写一个参数就少一分风险。
+func (s *Server) handleWanSave(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	back := "/devices/" + strconv.FormatInt(id, 10)
+	if _, err := s.store.GetDevice(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "表单解析失败", http.StatusBadRequest)
+		return
+	}
+
+	params, err := s.store.ListParams(id)
+	if err != nil {
+		http.Error(w, "读取参数失败: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	wan, _ := WanOverview(params)
+
+	var sets []store.Param
+	bad := ""
+	for i, link := range wan {
+		idx := strconv.Itoa(i)
+		if r.Form.Get("conn_"+idx) == "" {
+			continue // 这一块没渲染 / 没提交
+		}
+		fields := WanForm(link, params)
+		byKey := make(map[string]WanFormField, len(fields))
+		for _, f := range fields {
+			byKey[f.Key] = f
+		}
+
+		var changed []store.Param
+		changedKey := map[string]bool{}
+		for _, f := range fields {
+			if f.ReadOnly {
+				continue
+			}
+			formKey := "c" + idx + "_" + f.Key
+			var v string
+			switch f.Kind {
+			case "bool":
+				if r.Form.Get("h_"+formKey) == "" {
+					continue
+				}
+				if r.Form.Get(formKey) != "" {
+					v = "1"
+				} else {
+					v = "0"
+				}
+			case "password":
+				raw, ok := r.Form[formKey]
+				if !ok {
+					continue
+				}
+				v = strings.TrimSpace(raw[0])
+				if v == "" {
+					continue // 留空 = 不修改
+				}
+			default:
+				raw, ok := r.Form[formKey]
+				if !ok {
+					continue
+				}
+				v = strings.TrimSpace(raw[0])
+			}
+
+			switch f.Key {
+			case "vlan":
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 || n > 4094 {
+					bad = "VLAN 必须是 0–4094 的整数"
+				}
+			case "mtu":
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 68 || n > 9000 {
+					bad = "MTU 超出合理范围（68–9000）"
+				}
+			case "conn_type", "addressing":
+				if v != "" && !hasOption(f.Options, v) {
+					bad = "「" + f.Label + "」只能从设备给的可选值里选"
+				}
+			}
+			if bad != "" {
+				break
+			}
+			if v == f.Value {
+				continue // 没变不下发
+			}
+			changed = append(changed, store.Param{Name: f.Param, Value: v, ValueType: f.Type})
+			changedKey[f.Key] = true
+		}
+		if bad != "" {
+			break
+		}
+
+		// VLAN 与连接名联动：华为的连接名末尾带 _VID_<n>，只改 VLAN 不改名字，
+		// 设备上就会“名不副实”。用户自己改过名字时以用户的为准。
+		if changedKey["vlan"] && !changedKey["name"] {
+			if nf, ok := byKey["name"]; ok && !nf.ReadOnly {
+				vlan := 0
+				for _, p := range changed {
+					if p.Name == byKey["vlan"].Param {
+						vlan, _ = strconv.Atoi(p.Value)
+					}
+				}
+				if newName := wanVLANInName(nf.Value, vlan); newName != nf.Value {
+					changed = append(changed, store.Param{Name: nf.Param, Value: newName, ValueType: nf.Type})
+				}
+			}
+		}
+		sets = append(sets, changed...)
+	}
+
+	if bad != "" {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape(bad)+"&err=1", http.StatusSeeOther)
+		return
+	}
+	if len(sets) == 0 {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape("没有检测到改动，未下发任何参数。"), http.StatusSeeOther)
+		return
+	}
+	if s.ctrl == nil {
+		http.Error(w, "未接入控制接口", http.StatusInternalServerError)
+		return
+	}
+	if err := s.ctrl.SetParameters(id, sets); err != nil {
+		http.Redirect(w, r, back+"?msg="+url.QueryEscape("入队失败："+err.Error())+"&err=1", http.StatusSeeOther)
+		return
+	}
+	msg := fmt.Sprintf("已入队 %d 个 WAN 参数的修改（SetParameterValues）；任务会主动唤醒设备下发，结果在下面的任务列表里。", len(sets))
+	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 // deviceAndInst 解析路径里的设备 ID 与无线实例号。

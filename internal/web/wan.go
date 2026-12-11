@@ -175,3 +175,134 @@ func wanConnCount(links []WanLink) int {
 	}
 	return n
 }
+
+// WanFormField 是「编辑 WAN」弹窗里的一个字段（与 WifiFormField 同构）。
+type WanFormField struct {
+	Key      string
+	Label    string
+	Kind     string // text | number | password | bool | select
+	Param    string // 实际要写入的完整参数名
+	Value    string
+	Type     string // xsi:type（写回去要带对）
+	Options  []WifiOption
+	ReadOnly bool
+	Hint     string
+}
+
+// wanFieldDef 描述「表单字段 → 设备参数叶子名」。
+//
+// 只列 WAN 连接里真正有意义、且真机上确认可写的字段：
+// 那些 X_HW_DHCPOPTION*/6RD/DMZ 之类的私有开关不在这一版开放（见实现笔记）。
+var wanFieldDefs = []struct {
+	key, label, kind, leaf, hint string
+}{
+	{"enable", "启用", "bool", ".Enable", ""},
+	{"name", "连接名称", "text", ".Name", "华为把 VLAN 编在名字末尾（如 _VID_14），改 VLAN 时这里会自动同步"},
+	{"vlan", "VLAN 标签", "number", ".X_HW_VLAN", "0 = 不打 VLAN 标签；改完可能需要设备重新拨号"},
+	{"conn_type", "连接类型", "select", ".ConnectionType", ""},
+	{"addressing", "寻址方式", "select", ".AddressingType", "选「静态」才需要填下面的 IP / 网关"},
+	{"nat", "启用 NAT", "bool", ".NATEnabled", ""},
+	{"username", "PPPoE 用户名", "text", ".Username", ""},
+	{"password", "PPPoE 密码", "password", ".Password", "为空表示不修改"},
+	{"ip", "IP 地址", "text", ".ExternalIPAddress", "DHCP 下由服务器分配，填了也不生效"},
+	{"mask", "子网掩码", "text", ".SubnetMask", ""},
+	{"gateway", "默认网关", "text", ".DefaultGateway", ""},
+	{"dns", "DNS 服务器", "text", ".DNSServers", "多个地址用逗号分隔"},
+	{"mtu", "MTU", "number", ".MaxMTUSize", ""},
+}
+
+// WanForm 为一条 WAN 连接生成编辑表单。
+//
+// 和 WifiForm 一个规矩：**设备没报的字段就不出**（不猜、不编默认值）。
+// 可写性看参数表里的 writable 标志；设备完全不上报可写信息时按可写处理。
+func WanForm(link WanLink, params []store.Param) []WanFormField {
+	prefix := link.Path
+	lowPrefix := strings.ToLower(prefix + ".")
+	sub := make([]store.Param, 0, 64)
+	for _, p := range params {
+		if strings.HasPrefix(strings.ToLower(p.Name), lowPrefix) {
+			sub = append(sub, p)
+		}
+	}
+	if len(sub) == 0 {
+		return nil
+	}
+	writableKnown := hasWritableInfo(sub)
+
+	find := func(leaf string) (store.Param, bool) {
+		want := strings.ToLower(prefix + leaf)
+		for _, p := range sub {
+			if strings.ToLower(p.Name) == want {
+				return p, true
+			}
+		}
+		return store.Param{}, false
+	}
+
+	out := make([]WanFormField, 0, len(wanFieldDefs))
+	for _, def := range wanFieldDefs {
+		p, ok := find(def.leaf)
+		if !ok {
+			continue
+		}
+		f := WanFormField{
+			Key:      def.key,
+			Label:    def.label,
+			Kind:     def.kind,
+			Param:    p.Name,
+			Value:    p.Value,
+			Type:     p.ValueType,
+			Hint:     def.hint,
+			ReadOnly: !p.Writable && writableKnown,
+		}
+		if def.key == "password" {
+			// 密码不往页面里回填（很多设备本来就读不到明文）
+			f.Value = ""
+		}
+		switch def.key {
+		case "conn_type":
+			if src, ok := find(".PossibleConnectionTypes"); ok {
+				for _, v := range strings.Split(src.Value, ",") {
+					if v = strings.TrimSpace(v); v != "" {
+						f.Options = append(f.Options, WifiOption{Value: v, Label: v})
+					}
+				}
+			}
+			if len(f.Options) == 0 {
+				f.Options = []WifiOption{
+					{Value: "IP_Routed", Label: "IP_Routed"},
+					{Value: "IP_Bridged", Label: "IP_Bridged"},
+				}
+			}
+		case "addressing":
+			f.Options = []WifiOption{
+				{Value: "DHCP", Label: "DHCP"},
+				{Value: "Static", Label: "静态"},
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// wanVLANInName 把连接名末尾的 _VID_<n> 换掉（vlan=0 时留空）。
+//
+// 华为的连接名形如 `1_INTERNET_R_VID_41` / `2_TR069_R_VID_`，和 X_HW_VLAN
+// 必须一致；只改 VID 不改名字，设备上会出现“名不副实”。名字不符合这个格式就原样返回。
+func wanVLANInName(name string, vlan int) string {
+	re := regexp.MustCompile(`(?i)_VID_(\d*)$`)
+	if !re.MatchString(name) {
+		return name
+	}
+	suffix := "_VID_"
+	if vlan > 0 {
+		suffix = "_VID_" + strconv.Itoa(vlan)
+	}
+	return re.ReplaceAllString(name, suffix)
+}
+
+// WanFormView 是详情页「编辑 WAN」弹窗里的一块（一条连接 + 它的字段）。
+type WanFormView struct {
+	Link   WanLink
+	Fields []WanFormField
+}

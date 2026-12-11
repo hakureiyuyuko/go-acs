@@ -2250,6 +2250,35 @@ def main():
     check("纳管序号不出现在 API 响应里（仅用于排序）",
           '"Seq"' not in body and '"seq"' not in body, "")
 
+    print("== 41. 编辑 WAN：详情页弹窗 + 只下发改过的字段 ==")
+    ok, out = run_sim(workdir, "-serial", "WANEDIT-1", "-oui", "001122", "-once",
+                      "-event", "0 BOOTSTRAP")
+    check("带 WAN 的设备纳管成功", ok, out[-120:])
+    dw = [d for d in api_devices() if d["SerialNumber"] == "WANEDIT-1"]
+    check("设备已纳管", len(dw) == 1, len(dw))
+    if dw:
+        wid = dw[0]["ID"]
+        _st, h = get("/devices/%d" % wid)
+        check("详情页有「编辑 WAN」按钮", "编辑 WAN" in h, _st)
+        check("按钮打开的是编辑弹窗",
+              'id="wan-edit"' in h and 'data-modal="wan-edit"' in h, "")
+        check("弹窗里有 VLAN / 连接名 / 寻址字段",
+              'name="c0_vlan"' in h and 'name="c0_name"' in h and 'name="c0_addressing"' in h, "")
+
+        # 模拟器默认 X_HW_VLAN=41，改成 42：应下发 VLAN，并同步把连接名末尾的 VID 改掉
+        _st, loc = post_form("/devices/%d/wan" % wid, {"conn_0": "1", "c0_vlan": "42"})
+        check("提交修改被接受（303）", _st == 303 and "err=1" not in loc, "%s %s" % (_st, loc))
+        djson = api_device(wid)
+        sets = [t for t in djson.get("tasks") or [] if t.get("Kind") == "SetParameterValues"]
+        payload = sets[0].get("Payload", "") if sets else ""
+        check("入队了 SetParameterValues 任务", bool(sets), sets[:1])
+        check("下发内容包含 VLAN=42", "X_HW_VLAN" in payload and "42" in payload, payload[:160])
+        check("连接名末尾的 VID 跟着改成 42", "_VID_42" in payload, payload[:160])
+
+        # 非法 VLAN 要拦下来，不能把 5000 发到设备上
+        _st, loc = post_form("/devices/%d/wan" % wid, {"conn_0": "1", "c0_vlan": "5000"})
+        check("非法 VLAN 被拦下（err=1）", "err=1" in loc, "%s %s" % (_st, loc))
+
     print()
     total = _n["pass"] + _n["fail"]
     print(f"结果：通过 {_n['pass']} / 失败 {_n['fail']} / 共 {total}")

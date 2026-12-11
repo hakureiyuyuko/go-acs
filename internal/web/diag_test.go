@@ -20,18 +20,26 @@ type stubCtrl struct {
 	diagHost  string
 	diagCount int
 	diagIface string
-	reboots   int64 // 收到的重启次数（设备 ID）
-	rebootErr error // 非 nil 时 Reboot 返回这个错
+	reboots   int64         // 收到的重启次数（设备 ID）
+	rebootErr error         // 非 nil 时 Reboot 返回这个错
+	sets      []store.Param // 最近一次 SetParameters 收到的参数
+	setsErr   error
 }
 
 func (c *stubCtrl) RequestRefresh(int64) error { return nil }
 func (c *stubCtrl) FetchSubtree(int64, string, []string, int) error {
 	return nil
 }
-func (c *stubCtrl) FetchWiFi(int64) error                    { return nil }
-func (c *stubCtrl) FetchNames(int64, string, bool) error     { return nil }
-func (c *stubCtrl) WakeDevice(int64) (string, error)         { return "已唤醒", nil }
-func (c *stubCtrl) SetParameters(int64, []store.Param) error { return nil }
+func (c *stubCtrl) FetchWiFi(int64) error                { return nil }
+func (c *stubCtrl) FetchNames(int64, string, bool) error { return nil }
+func (c *stubCtrl) WakeDevice(int64) (string, error)     { return "已唤醒", nil }
+func (c *stubCtrl) SetParameters(_ int64, p []store.Param) error {
+	if c.setsErr != nil {
+		return c.setsErr
+	}
+	c.sets = p
+	return nil
+}
 func (c *stubCtrl) Diagnose(_ int64, host string, count int, iface string) error {
 	c.diagHost, c.diagCount, c.diagIface = host, count, iface
 	return nil
