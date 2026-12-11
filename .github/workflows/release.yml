@@ -22,6 +22,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      # 先 checkout（要读 docs/releases/<tag>.md），再算版本。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
       - name: 计算版本
         id: meta
         run: |
@@ -34,11 +40,6 @@ jobs:
           NAME=$(head -1 "$NOTES" | sed 's/^# *//')
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.meta.outputs.tag }}
-          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
