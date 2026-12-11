@@ -121,6 +121,9 @@ func (s *Server) DeleteWAN(deviceID int64, objectName string) error {
 		return fmt.Errorf("这台设备不是 TR-098 数据模型")
 	}
 	obj := strings.TrimSpace(objectName)
+	if obj != "" && !strings.HasSuffix(obj, ".") {
+		obj += "." // 容错：调用方可能没带结尾的点
+	}
 	low := strings.ToLower(obj)
 	lowRoot := strings.ToLower(d.DataModelRoot)
 	if !strings.HasPrefix(low, lowRoot) || !strings.HasSuffix(low, ".") {
@@ -211,6 +214,28 @@ func (s *Server) continueWanAdd(sess *Session, plan *wanAddPlan, inst int) bool 
 
 func isTR098(root string) bool {
 	return strings.HasPrefix(strings.ToLower(root), "internetgatewaydevice.")
+}
+
+var wanConnPathRe = regexp.MustCompile(`(?i)^(.*\.wanconnectiondevice\.\d+)\.wan(?:ip|ppp)connection\.\d+\.$`)
+
+// wanParentInstance 从「单条连接」路径还原出父级 WANConnectionDevice 实例路径。
+// 设备只支持删父实例时用它回退。
+func wanParentInstance(objectName string) (string, bool) {
+	if !strings.HasSuffix(objectName, ".") {
+		objectName += "."
+	}
+	m := wanConnPathRe.FindStringSubmatch(objectName)
+	if m == nil {
+		return "", false
+	}
+	return m[1] + ".", true
+}
+
+// isWANInstancePath 判断是不是「整块 WANConnectionDevice 实例」的路径。
+var wanInstancePathRe = regexp.MustCompile(`(?i)^.*\.wanconnectiondevice\.\d+\.$`)
+
+func isWANInstancePath(objectName string) bool {
+	return wanInstancePathRe.MatchString(objectName)
 }
 
 var wanDeletePathRe = regexp.MustCompile(`^wandevice\.1\.wanconnectiondevice\.\d+\.(?:wan(?:ip|ppp)connection\.\d+\.)?$`)

@@ -1126,9 +1126,13 @@ func (s *Server) handleWanDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimSpace(r.FormValue("path"))
-	if path == "" || !strings.HasSuffix(path, ".") {
+	if path == "" {
 		http.Redirect(w, r, back+"?msg="+url.QueryEscape("缺少要删除的连接路径")+"&err=1", http.StatusSeeOther)
 		return
+	}
+	// 对象路径按 TR-069 惯例以点结尾；前端旧版本/手写请求可能没带，这里补上。
+	if !strings.HasSuffix(path, ".") {
+		path += "."
 	}
 	if s.ctrl == nil {
 		http.Error(w, "未接入控制接口", http.StatusInternalServerError)

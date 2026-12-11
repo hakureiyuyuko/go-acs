@@ -477,7 +477,7 @@
             data-confirm='{{T "确定要删除这条 WAN 连接吗？设备上会立刻删除它，正在用的上网/IPTV 业务会中断。"}}'
             style="margin-bottom:18px">
         {{range .WanForms}}
-        <button type="submit" name="path" value="{{.Link.Path}}" class="danger" style="margin:0 6px 6px 0">
+        <button type="submit" name="path" value="{{.Link.Path}}." class="danger" style="margin:0 6px 6px 0">
           {{T "删除"}} {{if .Link.Name}}{{TS .Link.Name}}{{else}}{{.Link.Path}}{{end}}
         </button>
         {{end}}

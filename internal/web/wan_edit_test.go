@@ -379,8 +379,18 @@ func TestHandleWanDelete(t *testing.T) {
 		t.Errorf("控制层收到的路径 = %q", ctrl.wanDelete)
 	}
 
+	// 不带结尾的点也要能删（前端旧版本就传成这样）
+	ctrl.wanDelete = ""
+	w = post(url.Values{"path": {strings.TrimSuffix(path, ".")}})
+	if w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "err=1") {
+		t.Fatalf("不带结尾点也应成功：%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if ctrl.wanDelete != path {
+		t.Errorf("路径应被补成 %q，实际 %q", path, ctrl.wanDelete)
+	}
+
 	w = post(url.Values{})
-	if !strings.Contains(w.Header().Get("Location"), "err=1") {
+	if !strings.Contains(strings.ToLower(w.Header().Get("Location")), "err=1") {
 		t.Errorf("缺 path 应报错：%q", w.Header().Get("Location"))
 	}
 }

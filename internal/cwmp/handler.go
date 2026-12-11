@@ -2045,6 +2045,26 @@ func (s *Server) handleAddObjectResponse(w http.ResponseWriter, sess *Session, m
 func (s *Server) handleDeleteObjectResponse(w http.ResponseWriter, sess *Session, m *Node) {
 	status := strings.TrimSpace(m.ChildText("Status"))
 	if status != "" && status != "0" {
+		// 华为实测：DeleteObject 只支持删 WANConnectionDevice 这一级，
+		// 删单条 WANIPConnection 会回 9005。这里自动回退成删父实例，
+		// 界面上的「删除这条连接」才真的能用。
+		if t, ok := s.pendingTask(sess); ok {
+			var p deleteObjectPayload
+			if json.Unmarshal([]byte(t.Payload), &p) == nil {
+				if parent, ok := wanParentInstance(p.ObjectName); ok {
+					payload, _ := json.Marshal(deleteObjectPayload{ObjectName: parent})
+					if _, err := s.store.EnqueueTask(&store.Task{
+						DeviceID: sess.DeviceID, Kind: TaskDeleteObject, Payload: string(payload),
+					}); err == nil {
+						s.log.Info("设备不支持删单条连接，改为删除父实例",
+							"device_id", sess.DeviceID, "object", p.ObjectName, "parent", parent, "status", status)
+						s.finishTask(sess, "设备不支持删除单条连接（错误码 "+status+"），已改为删除整个 WANConnectionDevice 实例")
+						s.dispatchNextTask(w, sess)
+						return
+					}
+				}
+			}
+		}
 		s.log.Warn("删除对象失败", "device_id", sess.DeviceID, "status", status)
 		s.failTask(sess, "设备拒绝删除对象（错误码 "+status+"）")
 		s.dispatchNextTask(w, sess)
@@ -2231,6 +2251,40 @@ func (s *Server) onFault(w http.ResponseWriter, sess *Session, env *Envelope, m 
 	s.log.Warn("CPE 返回 Fault", "device_id", sess.DeviceID, "code", code, "msg", msg)
 
 	if sess.pendingTask != 0 {
+		// 华为对「删除单条 WAN 连接」会直接回 Fault 9005（而不是 Response Status），
+		// 这里和 handleDeleteObjectResponse 一样自动回退成删除父实例。
+		if t, err := s.store.GetTask(sess.pendingTask); err == nil && t != nil && t.Kind == TaskDeleteObject {
+			var p deleteObjectPayload
+			if json.Unmarshal([]byte(t.Payload), &p) == nil {
+				if parent, ok := wanParentInstance(p.ObjectName); ok {
+					payload, _ := json.Marshal(deleteObjectPayload{ObjectName: parent})
+					if _, err := s.store.EnqueueTask(&store.Task{
+						DeviceID: sess.DeviceID, Kind: TaskDeleteObject, Payload: string(payload),
+					}); err == nil {
+						s.log.Info("设备不支持删单条连接（Fault），改为删除父实例",
+							"device_id", sess.DeviceID, "object", p.ObjectName, "parent", parent, "code", code)
+						s.finishTask(sess, fmt.Sprintf("设备不支持删除单条连接（错误码 %d），已改为删除整个 WANConnectionDevice 实例", code))
+						s.dispatchNextTask(w, sess)
+						return
+					}
+				}
+			}
+		}
+		// 父实例也回 9005：说明设备上这条 WAN 已经不存在了（可能被设备自己删了）。
+		// 目标状态已经达成，清掉本地记录并算成功 —— 不要给用户报一个看不懂的失败。
+		if code == 9005 {
+			if t, err := s.store.GetTask(sess.pendingTask); err == nil && t != nil && t.Kind == TaskDeleteObject {
+				var p deleteObjectPayload
+				if json.Unmarshal([]byte(t.Payload), &p) == nil && isWANInstancePath(p.ObjectName) {
+					n, _ := s.store.DeleteParamsPrefix(sess.DeviceID, p.ObjectName)
+					s.log.Info("设备上已不存在这条 WAN，清理本地记录",
+						"device_id", sess.DeviceID, "object", p.ObjectName, "deleted", n)
+					s.finishTask(sess, "设备上已不存在该连接，已清理本地记录")
+					s.dispatchNextTask(w, sess)
+					return
+				}
+			}
+		}
 		detail := fmt.Sprintf("CPE 返回错误 %d: %s", code, msg)
 		for _, sf := range f.SetParamFaults {
 			detail += fmt.Sprintf(" | %s -> %d %s", sf.Name, sf.Code, sf.String)

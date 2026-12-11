@@ -2,6 +2,7 @@ package cwmp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/hakureiyuyuko/go-acs/internal/store"
@@ -129,5 +130,58 @@ func TestCreateWANPPP(t *testing.T) {
 	}
 	if vals["ConnectionType"] != "PPPoE_Routed" {
 		t.Errorf("ConnectionType = %q", vals["ConnectionType"])
+	}
+}
+
+// DeleteWAN 要容错「调用方没带结尾的点」。
+func TestDeleteWANNormalizesPath(t *testing.T) {
+	srv, st, id := newTestServer(t, Config{})
+	if _, _, err := st.UpsertDevice(&store.Device{
+		OUI: "001122", ProductClass: "R", SerialNumber: "S1",
+		DataModelRoot: "InternetGatewayDevice.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := srv.DeleteWAN(id, "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANIPConnection.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := st.ListTasks(id, 5)
+	if err != nil || len(tasks) == 0 {
+		t.Fatalf("应入队删除任务：%v %+v", err, tasks)
+	}
+	if tasks[0].Kind != TaskDeleteObject {
+		t.Fatalf("任务类型 = %s", tasks[0].Kind)
+	}
+	var p deleteObjectPayload
+	if err := json.Unmarshal([]byte(tasks[0].Payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(p.ObjectName, ".") {
+		t.Errorf("ObjectName 应补上结尾的点：%q", p.ObjectName)
+	}
+	if err := srv.DeleteWAN(id, "InternetGatewayDevice.WANDevice.1."); err == nil {
+		t.Error("整棵 WANDevice 必须被拒绝")
+	}
+}
+
+// 设备只支持删父实例时，要从单条连接路径还原出 WANConnectionDevice 实例。
+func TestWanParentInstance(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANIPConnection.1.", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.", true},
+		{"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANIPConnection.1", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.", true},
+		{"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.4.", "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.", true},
+		{"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.", "", false},
+		{"InternetGatewayDevice.WANDevice.1.", "", false},
+	}
+	for _, c := range cases {
+		got, ok := wanParentInstance(c.in)
+		if ok != c.ok || got != c.want {
+			t.Errorf("wanParentInstance(%q) = %q,%v；期望 %q,%v", c.in, got, ok, c.want, c.ok)
+		}
 	}
 }

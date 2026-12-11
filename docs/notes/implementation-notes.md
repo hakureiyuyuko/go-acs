@@ -2002,3 +2002,14 @@ ACS 的管理通道走的是 WANConnectionDevice.2（`192.168.50.164`），所�
 筛选条、`data-pager`、收光/发光列、无线终端计数等断言都没动）。
 
 > 仓库里不含参考站点的地址、账号或任何内部信息。
+
+### 删除 WAN 的两个坑（2026-12-11 真机踩到）
+
+1. **前端传的路径少结尾的点**：`WanLink.Path` 来自正则捕获，本身不带结尾 `.`，
+   按钮 `value` 直接用了它，服务端又要求以 `.` 结尾，于是报成「缺少要删除的连接路径」。
+   现在模板补点、服务端也容错补齐。
+2. **华为不支持删单条 `WANIPConnection`**：`DeleteObject ...WANConnectionDevice.N.WANIPConnection.M.`
+   直接回 **Fault 9005**，只能删整个 `WANConnectionDevice.N.`。
+   现在两层都做回退：Response Status≠0 或 SOAP Fault 9005 时，自动改删父实例；
+   父实例也回 9005（说明设备上早就不存在了）则清本地记录并按成功处理，
+   不再给用户报一个看不懂的失败。
