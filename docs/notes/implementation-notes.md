@@ -2013,3 +2013,20 @@ ACS 的管理通道走的是 WANConnectionDevice.2（`192.168.50.164`），所�
    现在两层都做回退：Response Status≠0 或 SOAP Fault 9005 时，自动改删父实例；
    父实例也回 9005（说明设备上早就不存在了）则清本地记录并按成功处理，
    不再给用户报一个看不懂的失败。
+
+### 首页设备行：WAN / WiFi / 端口合并（2026-12-11，用户提）
+
+参考商用 ACS 的列表：**WiFi 和端口状态都在同一行里**，首页不单列「WiFi 概览」表
+（那是设备详情页的内容）。调整：
+
+- 首页删掉独立的「WiFi 概览」表；
+- 设备行 7 列：设备（SN + 厂商型号 + 备注 + MAC）、厂商/型号（含 SW/HW + PON 类型 + 光功率）、
+  WAN（业务标签 INTERNET/TR069/… + 条数/已连接）、WiFi（每频段：2.4G/5G + SSID + 信道 + 终端数）、
+  端口（eth0:1..4 标签，插线的绿色）、运行/上报（运行时长 + 最后上报 + 汇报 IP）、状态；
+- 数据来源新增 `store.IndexExtras()`：只按名字取十来个字段（WAN 服务/状态、LAN 口、
+  MAC、UpTime、PON 私有对象），避免把每台设备几千个参数整份读出来；
+- 运行时长按界面语言输出（中文「天/小时/分」、英文「d/h/m」），走 i18n 的格式串。
+
+踩坑：`IndexExtras` 里把 `LANEthernet` 拼成 `LANEethernet`（多一个 e），导致首页端口列
+和 MAC 一直空着 —— 单测 `TestIndexExtrasPicksNeededParams` 和
+`TestIndexRowHelpers` 都钉住了这两处。

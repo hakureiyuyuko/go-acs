@@ -183,7 +183,7 @@ probing progress is cleared.
 
 ```bash
 go test ./...                   # unit tests: protocol parsing / store / web
-bash scripts/verify-s1.sh       # 420 end-to-end checks: simulator drives real HTTP + SOAP, asserted one by one
+bash scripts/verify-s1.sh       # 419 end-to-end checks: simulator drives real HTTP + SOAP, asserted one by one
 bash scripts/verify-interop.sh  # 8 interoperability checks against GenieACS's official JS simulator
 ```
 

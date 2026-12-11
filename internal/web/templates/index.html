@@ -39,7 +39,6 @@
   <aside class="sidebar">
     <div class="side-group">{{T "TR-069 管理"}}</div>
     <a class="side-link active" href="/">{{T "设备列表"}}</a>
-    <a class="side-link" href="/#wifi">{{T "无线概览"}}</a>
     <div class="side-group">{{T "系统"}}</div>
     <a class="side-link" href="/settings">{{T "系统设置"}}</a>
   </aside>
@@ -99,41 +98,74 @@
     <table id="devices-table" class="devices" data-pager="20">
       <thead>
         <tr>
-          <th>{{T "状态"}}</th><th>{{T "设备"}}</th><th>{{T "软件版本"}}</th><th>{{T "数据模型"}}</th>
-          <th>{{T "无线终端"}}</th>
-          {{if .HasOptical}}<th>{{T "收光"}}</th><th>{{T "发光"}}</th>{{end}}
-          <th>{{T "最后上报"}}</th><th>{{T "参数"}}</th><th></th>
+          <th>{{T "设备"}}</th>
+          <th>{{T "厂商 / 型号"}}</th>
+          <th>WAN</th>
+          <th>WiFi</th>
+          <th>{{T "端口"}}</th>
+          <th>{{T "运行 / 上报"}}</th>
+          <th>{{T "状态"}}</th>
         </tr>
       </thead>
       <tbody>
         {{range $d := .Devices}}
         {{$bands := index $.WiFi $d.ID}}
+        {{$wan := index $.WanBrief $d.ID}}
+        {{$ports := index $.LanPorts $d.ID}}
+        {{$o := index $.Optical $d.ID}}
+        {{$pon := index $.PONType $d.ID}}
         <tr>
           <td>
-            {{if $d.Probing}}<span class="badge probing" title='{{T "超过 %d 秒周期的 2 倍没上报，已主动探测 %d 次" $d.PeriodicInterval $d.ProbeCount}}'>{{T "探测中"}}</span>
-            {{else if $d.Online}}<span class="badge on"><span class="dot ok"></span>{{T "在线"}}</span>
-            {{else}}<span class="badge off"><span class="dot bad"></span>{{T "离线"}}</span>{{end}}
+            <div class="dev-name"><a href="/devices/{{$d.ID}}">{{$d.SerialNumber}}</a></div>
+            <div class="dev-sub">{{$d.Manufacturer}} {{$d.ModelName}}</div>
+            {{if $d.Note}}<div class="dev-sub">{{T "备注"}}：{{$d.Note}}</div>{{end}}
+            {{$mac := index $.DevMAC $d.ID}}{{if $mac}}<div class="dev-sub mono">{{$mac}}</div>{{end}}
           </td>
           <td>
-            <div class="dev-name"><a href="/devices/{{$d.ID}}">{{$d.DisplayName}}</a></div>
-            <div class="dev-sub mono">{{$d.SerialNumber}}</div>
-            {{if $d.Note}}<div class="dev-sub">{{$d.Note}}</div>{{end}}
+            <div>{{if $d.Manufacturer}}{{$d.Manufacturer}}{{else}}-{{end}}</div>
+            <div class="mono">{{if $d.ModelName}}{{$d.ModelName}}{{else}}-{{end}}</div>
+            <div class="dev-sub mono">{{if $d.SoftwareVersion}}{{$d.SoftwareVersion}}{{else}}-{{end}} / {{if $d.HardwareVersion}}{{$d.HardwareVersion}}{{else}}-{{end}}</div>
+            <div class="dev-sub mono">{{if $pon}}{{$pon}}{{else}}-{{end}}{{if $o.Has}} · {{if $o.Rx}}{{$o.Rx}}{{else}}-{{end}} / {{if $o.Tx}}{{$o.Tx}}{{else}}-{{end}}{{end}}</div>
           </td>
-          <td class="mono">{{if $d.SoftwareVersion}}{{$d.SoftwareVersion}}{{else}}-{{end}}</td>
-          <td class="mono">{{if $d.DataModelRoot}}{{dataModelLabel $d.DataModelRoot}}{{else}}<span class="hint">{{T "未知"}}</span>{{end}}</td>
-          <td class="mono">{{index $.ClientCounts $d.ID}}</td>
-          {{if $.HasOptical}}
-          {{$o := index $.Optical $d.ID}}
-          <td class="mono">{{if $o.Rx}}{{$o.Rx}}{{else}}<span class="hint">-</span>{{end}}</td>
-          <td class="mono">{{if $o.Tx}}{{$o.Tx}}{{else}}<span class="hint">-</span>{{end}}</td>
-          {{end}}
-          <td class="mono nowrap">{{fmtTime $d.LastInformAt}}</td>
-          <td class="mono">{{$d.ParamCount}}</td>
-          <td class="ops">
-            <form method="post" action="/devices/{{$d.ID}}/wifi">
-              <button type="submit" class="ghost" {{if not $d.Online}}disabled
-                      title='{{T "设备离线，等它恢复上报后再说"}}'{{end}}>{{if $bands}}{{T "重新采集"}}{{else}}{{T "采集 WiFi"}}{{end}}</button>
-            </form>
+          <td>
+            {{if $wan.Count}}
+              <div class="tags">{{range $wan.Services}}<span class="tag">{{.}}</span>{{end}}</div>
+              <div class="dev-sub">{{$wan.Count}} WAN · {{T "已连接"}} {{$wan.Connected}}</div>
+            {{else}}<span class="hint">-</span>{{end}}
+          </td>
+          <td data-clients="{{index $.ClientCounts $d.ID}}">
+            {{if $bands}}
+              {{range $b := $bands}}
+              <div class="wifi-line">
+                <span class="tag band">{{$b.Label}}</span>
+                <span class="mono">{{if $b.SSID}}{{$b.SSID}}{{else}}-{{end}}</span>
+                {{if $b.Channel}}<span class="hint">ch{{$b.Channel}}</span>{{end}}
+                {{if ne $b.Clients "0"}}<span class="tag">{{$b.Clients}}</span>{{end}}
+              </div>
+              {{end}}
+            {{else}}<span class="hint">-</span>{{end}}
+          </td>
+          <td>
+            {{if $ports}}
+              <div class="tags">{{range $ports}}<span class="tag {{if .Up}}on{{end}}" title="{{if .Status}}{{.Status}}{{end}}">{{if .Name}}{{.Name}}{{else}}LAN{{.Instance}}{{end}}</span>{{end}}</div>
+            {{else}}<span class="hint">-</span>{{end}}
+          </td>
+          <td>
+            <div>{{$u := index $.DevUptime $d.ID}}{{if $u}}{{uptime $u}}{{else}}-{{end}}</div>
+            <div class="dev-sub mono">{{fmtTime $d.LastInformAt}}</div>
+            {{if $d.SourceIP}}<div class="dev-sub mono">{{$d.SourceIP}}</div>{{end}}
+          </td>
+          <td>
+            {{if $d.Probing}}
+              <span class="badge probing" title='{{T "超过 %d 秒周期的 2 倍没上报，已主动探测 %d 次" $d.PeriodicInterval $d.ProbeCount}}'>{{T "探测中"}}</span>
+            {{else if $d.Online}}<span class="badge on"><span class="dot ok"></span>{{T "在线"}}</span>
+            {{else}}<span class="badge off"><span class="dot bad"></span>{{T "离线"}}</span>{{end}}
+            <div class="ops" style="margin-top:6px">
+              <form method="post" action="/devices/{{$d.ID}}/wifi">
+                <button type="submit" class="ghost" {{if not $d.Online}}disabled
+                        title='{{T "设备离线，等它恢复上报后再说"}}'{{end}}>{{if $bands}}{{T "重新采集"}}{{else}}{{T "采集 WiFi"}}{{end}}</button>
+              </form>
+            </div>
           </td>
         </tr>
         {{end}}
@@ -151,57 +183,6 @@
     <div class="empty">
       {{T "还没有设备接入。"}}<br>
       {{T "把 CPE 的 ACS URL 指到本服务的"}} <span class="mono">/acs</span>（{{T "或根路径"}} <span class="mono">/</span>），{{T "设备下次 Inform 就会出现在这里。"}}
-    </div>
-    {{end}}
-
-    <h2 id="wifi">WiFi {{T "概览"}}</h2>
-    <div class="hint" style="margin:-4px 0 10px">
-      <b>{{T "点 SSID 或频段可以修改该频段的无线设置。"}}</b>
-      {{if .Query}}（{{T "当前只显示匹配「"}}{{.Query}}」{{T "的设备）"}}
-      {{else if ne .State "all"}}（{{T "当前只显示筛选出来的设备）"}}{{end}}
-    </div>
-    {{if .WiFi}}
-    <table>
-      <thead>
-        <tr>
-          <th>{{T "设备"}}</th><th>{{T "频段"}}</th><th>SSID</th><th>{{T "射频"}}</th>
-          <th>{{T "信道"}}</th><th>{{T "标准"}}</th><th>{{T "加密"}}</th><th>{{T "终端"}}</th><th>{{T "采集"}}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range $d := .Devices}}
-        {{$bands := index $.WiFi $d.ID}}
-        {{if $bands}}
-          {{range $i, $b := $bands}}
-          <tr>
-            {{if eq $i 0}}
-            <td rowspan="{{len $bands}}"><a href="/devices/{{$d.ID}}">{{$d.DisplayName}}</a></td>
-            {{end}}
-            <td><a href="/devices/{{$d.ID}}/wifi/{{$b.Instance}}"><b>{{$b.Label}}</b></a>{{if $b.Note}} <span class="hint">{{$b.Note}}</span>{{end}}</td>
-            <td class="mono">{{if $b.SSID}}<a href="/devices/{{$d.ID}}/wifi/{{$b.Instance}}">{{$b.SSID}}</a>{{else}}<span class="hint">-</span>{{end}}</td>
-            <td>
-              {{if $b.HaveOn}}
-                {{if $b.On}}<span class="badge on">{{T "开"}}</span>{{else}}<span class="badge off">{{T "关"}}</span>{{end}}
-              {{else if $b.Status}}
-                <span class="badge off">{{$b.Status}}</span>
-              {{else}}<span class="hint">-</span>{{end}}
-            </td>
-            <td class="mono">{{if $b.Channel}}{{$b.Channel}}{{else}}-{{end}}</td>
-            <td class="mono">{{if $b.Standard}}{{$b.Standard}}{{else}}-{{end}}</td>
-            <td class="mono">{{if $b.Security}}{{$b.Security}}{{else}}-{{end}}</td>
-            <td class="mono">{{if $b.Clients}}{{$b.Clients}}{{else}}-{{end}}</td>
-            <td class="mono hint">{{fmtTimeShort $b.Updated}}</td>
-          </tr>
-          {{end}}
-        {{end}}
-        {{end}}
-      </tbody>
-    </table>
-    {{else}}
-    <div class="empty">
-      {{T "还没有采集到 WiFi 信息。"}}<br>
-      {{T "设备首次纳管或上报"}} <span class="mono">0 BOOTSTRAP</span> {{T "时会自动采集；"}}
-      {{T "也可以点上面列表里的「采集 WiFi」，或在设备详情页点「重新采集无线概况」。"}}
     </div>
     {{end}}
   </main>

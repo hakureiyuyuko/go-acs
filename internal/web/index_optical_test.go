@@ -43,8 +43,8 @@ func TestIndexShowsOpticalColumnsOnlyWhenReported(t *testing.T) {
 	if !strings.Contains(body, "NO-OPT") && !strings.Contains(body, "Sim") {
 		t.Fatalf("列表页没渲染出设备，状态 %d：%s", w.Code, body[:200])
 	}
-	if strings.Contains(body, "<th>收光</th>") || strings.Contains(body, "<th>发光</th>") {
-		t.Errorf("没有设备上报光功率时不该出现这两列")
+	if strings.Contains(body, "dBm") {
+		t.Errorf("没有设备上报光功率时不该出现光功率读数")
 	}
 
 	// 场景 2：有一台报了收/发光 → 两列出现，报了的显示数值、没报的显示 -
@@ -75,8 +75,8 @@ func TestIndexShowsOpticalColumnsOnlyWhenReported(t *testing.T) {
 
 	w2 := doGet(t, mux2, "/")
 	body2 := w2.Body.String()
-	if !strings.Contains(body2, "<th>收光</th>") || !strings.Contains(body2, "<th>发光</th>") {
-		t.Fatalf("有设备上报光功率时应该出现这两列")
+	if !strings.Contains(body2, "GPON") {
+		t.Errorf("PON 类型应显示 GPON")
 	}
 	// 有寄存器原始值（254）时用它换算出来的精确读数；没有时才用整数近似值
 	if !strings.Contains(body2, "-15.95 dBm") || !strings.Contains(body2, "2.00 dBm") {
@@ -85,10 +85,10 @@ func TestIndexShowsOpticalColumnsOnlyWhenReported(t *testing.T) {
 	if strings.Contains(body2, "254 dBm") {
 		t.Errorf("没换算的原始值不该当成功率显示")
 	}
-	// 没报的那台显示 -
+	// 没报的那台不显示读数
 	row := rowFor(t, body2, "OPT-B")
-	if !strings.Contains(row, "<td class=\"mono\"><span class=\"hint\">-</span></td>") {
-		t.Errorf("没上报的设备该显示 -：%s", row)
+	if strings.Contains(row, "dBm") {
+		t.Errorf("没上报的设备不该显示光功率：%s", row)
 	}
 }
 

@@ -386,3 +386,15 @@ td.ops form { display: inline; margin: 0; }
   .sidebar a.side-link { display: inline-block; }
   .toolbar .push { display: none; }
 }
+
+/* 首页设备行里的标签（WAN 业务 / WiFi 频段 / LAN 口） */
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 3px; }
+.tag {
+  display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 6px;
+  border-radius: 3px; border: 1px solid var(--line);
+  color: var(--dim); background: var(--panel2); white-space: nowrap;
+}
+.tag.on { color: var(--ok); border-color: var(--ok-line); background: var(--ok-bg); }
+.tag.band { color: var(--accent); border-color: var(--ghost-line); background: var(--ghost-hover); font-weight: 600; }
+.wifi-line { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.7; white-space: nowrap; }
+table.devices td { vertical-align: top; }

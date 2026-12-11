@@ -442,12 +442,13 @@ def main():
         hit2 = [b for b in ("数据来自标准的", "实例号由枚举得到", "CWMP 端点", "主机 + 子光猫") if b in ihtml]
         check("概览页也没有内部说明性质的文案", not hit2, hit2)
 
-    print("== 12. 看板上的 WiFi 概览 ==")
+    print("== 12. 看板设备行里的 WiFi 信息 ==")
     st, html = get("/")
     check("看板 200", st == 200, st)
-    check("看板有「WiFi 概览」区块", "WiFi 概览" in html)
-    check("看板出现 2.4G 的 SSID", "SimWiFi" in html)
-    check("看板出现 5G 的 SSID", "SimWiFi-5G" in html)
+    check("看板有 WiFi 列（不再单列一块概览表）",
+          "<th>WiFi</th>" in html and "WiFi 概览" not in html, "")
+    check("设备行里出现 2.4G 的 SSID", "SimWiFi" in html)
+    check("设备行里出现 5G 的 SSID", "SimWiFi-5G" in html)
     # 顶部统计卡只留两个（用户要求）：已纳管设备 / 在线
     cards = html.split('<div class="cards">', 1)[1].split("<h2>", 1)[0]
     check("看板统计卡只留「已纳管设备」「在线」",
@@ -455,10 +456,10 @@ def main():
           and "已采集参数" not in cards and "无线终端" not in cards
           and "待办任务" not in cards and "失败任务" not in cards,
           re.sub(r"\s+", " ", cards)[:200])
-    check("看板有频段/射频列", "频段" in html and "射频" in html)
-    # 收光/发光两列：列表里没有设备报过就不显示（跟 FTTR/WAN 区块一个规矩）
-    check("没有设备上报光功率时不出现「收光 / 发光」列",
-          "<th>收光</th>" not in html and "<th>发光</th>" not in html, "")
+    check("看板有 WAN / 端口 / 状态列",
+          ">WAN</th>" in html and "<th>端口</th>" in html and "<th>状态</th>" in html, "")
+    # 光功率放在「厂商/型号」列里，没有设备报过就不显示读数
+    check("没有设备上报光功率时列表里没有读数", "dBm" not in html, "")
 
     print("== 13. 无线概况是自动采集的（不用手工点）==")
     d98 = [d for d in api_devices() if d["SerialNumber"] == "VERIFY098"]
@@ -1144,7 +1145,8 @@ def main():
         # 首页列表里的「无线终端」要跟详情页同一口径：主机 3 台 + 子机 4 台 = 7
         st, idx = get("/")
         row = idx.split(f'<a href="/devices/{cid}">', 1)[1].split("</tr>", 1)[0]
-        check("列表页的「无线终端」= 主机 + 子机（3+4=7）", ">7</td>" in row, row[-160:])
+        check("列表页的 WiFi 终端数 = 主机 + 子机（3+4=7）",
+              'data-clients="7"' in row, row[-200:])
 
     print("== 31. 删除设备（只删本地记录，级联清理干净）==")
     ok, out = run_sim(workdir, "-serial", "VERIFY-DEL", "-oui", "001122", "-fttr", "1",
@@ -2206,10 +2208,8 @@ def main():
                 check("没换算的原始值不会被当成读数",
                       "254 dBm" not in h and "10000 dBm" not in h
                       and "11008 ℃" not in h and "32260 V" not in h, "")
-                # 同一个设备也要出现在**列表页**：有设备报光功率时那两列才显示
+                # 同一个设备也要出现在**列表页**：光功率直接显示在设备行里
                 st, ihtml = get("/")
-                check("列表页出现「收光 / 发光」两列",
-                      "<th>收光</th>" in ihtml and "<th>发光</th>" in ihtml, "")
                 check("列表页显示收 / 发光读数",
                       "-15.95 dBm" in ihtml and "0.00 dBm" in ihtml, "")
                 check("列表页不把没换算的原始值当成功率", "254 dBm" not in ihtml, "")

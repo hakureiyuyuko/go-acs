@@ -100,9 +100,11 @@ func Register(mux *http.ServeMux, st *store.Store, ctrl Controller, opt Options)
 	for _, lang := range i18n.Langs {
 		l := lang
 		tpl, err := template.New("").Funcs(template.FuncMap{
-			"fmtTime":        formatTime,
-			"fmtTimeShort":   formatTimeShort,
-			"uptime":         formatUptime,
+			"fmtTime":      formatTime,
+			"fmtTimeShort": formatTimeShort,
+			"uptime": func(v string) string {
+				return formatUptimeIn(l, v)
+			},
 			"dataModelLabel": dataModelLabel,
 			"T": func(key string, args ...any) string {
 				return i18n.T(l, key, args...)
@@ -347,6 +349,25 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		hasOptical = true
 	}
 
+	// 首页设备行里的 WAN / WiFi / LAN 口 / MAC / 运行时长 / PON 类型：
+	// 一次查询只取这十来个字段（每台设备全量参数有几千条，不能整份读）。
+	extras, err := s.store.IndexExtras()
+	if err != nil {
+		extras = nil
+	}
+	wanBrief := map[int64]WanBrief{}
+	lanPorts := map[int64][]LanEthPort{}
+	devMAC := map[int64]string{}
+	devUptime := map[int64]string{}
+	ponType := map[int64]string{}
+	for devID, ps := range extras {
+		wanBrief[devID] = WanBriefOf(ps)
+		lanPorts[devID] = LanPortsOf(ps)
+		devMAC[devID] = DeviceMACOf(ps)
+		devUptime[devID] = ParamSuffix(ps, ".DeviceInfo.UpTime")
+		ponType[devID] = PONTypeOf(ps)
+	}
+
 	// 搜索：服务端过滤（结果可以分享 URL，也不依赖 JS）。
 	// 搜序列号 / 备注 / 名称 / 产品类 / OUI / SSID。
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -390,6 +411,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"WiFi":         wifiByDevice,
 		"ClientCounts": clientCounts,
 		"Optical":      opticalByDevice,
+		"WanBrief":     wanBrief,
+		"LanPorts":     lanPorts,
+		"DevMAC":       devMAC,
+		"DevUptime":    devUptime,
+		"PONType":      ponType,
 		"HasOptical":   hasOptical,
 		"Query":        q,
 		"State":        state,
@@ -694,7 +720,7 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		"DiagRunning":        diag != nil && (diag.Status == store.TaskRunning || diag.Status == store.TaskPending),
 		"Notice":             strings.TrimSpace(r.URL.Query().Get("msg")),
 		"NoticeErr":          r.URL.Query().Get("err") == "1",
-		"Basic":              basicInfo(d, params, aliases),
+		"Basic":              basicInfo(d, params, aliases, s.langOf(w, r)),
 		"Params":             params,
 		"Tasks":              tasks,
 		"TaskHistoryLimit":   s.store.TaskHistoryLimit(),
@@ -1356,7 +1382,7 @@ func writeJSONError(w http.ResponseWriter, err error, code int) {
 
 // basicInfo 组装详情页顶部「最基本的设备信息」。
 // 数据模型根未知时不做猜测，直接按已有参数原样展示。
-func basicInfo(d *store.Device, params []store.Param, aliases []store.ParamAlias) []kv {
+func basicInfo(d *store.Device, params []store.Param, aliases []store.ParamAlias, lang string) []kv {
 	idx := make(map[string]string, len(params))
 	for _, p := range params {
 		idx[p.Name] = p.Value
@@ -1385,7 +1411,7 @@ func basicInfo(d *store.Device, params []store.Param, aliases []store.ParamAlias
 		{"硬件版本", d.HardwareVersion},
 		{"Spec 版本", d.SpecVersion},
 		{"ProvisioningCode", d.ProvisioningCode},
-		{"运行时长", formatUptime(get(root + "DeviceInfo.UpTime"))},
+		{"运行时长", formatUptimeIn(lang, get(root+"DeviceInfo.UpTime"))},
 		{"外网 IP", d.ExternalIP},
 		{"上报周期", intervalText(d.PeriodicInterval)},
 		{"ConnectionRequestURL", d.ConnRequestURL},
@@ -1485,7 +1511,8 @@ func dataModelLabel(root string) string {
 	return root
 }
 
-func formatUptime(v string) string {
+// formatUptimeIn 按界面语言输出运行时长（中文「天/小时/分」，英文「d/h/m」）。
+func formatUptimeIn(lang, v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return ""
@@ -1499,10 +1526,15 @@ func formatUptime(v string) string {
 	m := (sec % 3600) / 60
 	switch {
 	case d > 0:
-		return fmt.Sprintf("%d 天 %d 小时 %d 分", d, h, m)
+		return i18n.T(lang, "%d 天 %d 小时 %d 分", d, h, m)
 	case h > 0:
-		return fmt.Sprintf("%d 小时 %d 分", h, m)
+		return i18n.T(lang, "%d 小时 %d 分", h, m)
 	default:
-		return fmt.Sprintf("%d 分 %d 秒", m, sec%60)
+		return i18n.T(lang, "%d 分 %d 秒", m, sec%60)
 	}
+}
+
+// formatUptime 是默认语言的版本（保留给不经过模板的调用方）。
+func formatUptime(v string) string {
+	return formatUptimeIn(i18n.Default, v)
 }

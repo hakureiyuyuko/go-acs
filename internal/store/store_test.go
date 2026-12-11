@@ -707,3 +707,50 @@ func TestInformHistoryLimit(t *testing.T) {
 		t.Errorf("上限为 0 时不该裁剪：n=%d err=%v", n, err)
 	}
 }
+
+// IndexExtras 只取首页设备行需要的那几类参数（LAN 口 / WAN 服务 / 运行时长…）。
+// 曾经把 LANEthernet 拼成 LANEethernet，导致首页端口列一直空着 —— 这条钉住它。
+func TestIndexExtrasPicksNeededParams(t *testing.T) {
+	st := newTestStore(t)
+	id, _, err := st.UpsertDevice(&Device{OUI: "A", ProductClass: "P", SerialNumber: "S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertParams(id, []Param{
+		{Name: "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.Name", Value: "eth0:1"},
+		{Name: "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.Status", Value: "Up"},
+		{Name: "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress", Value: "AA:BB:CC:DD:EE:FF"},
+		{Name: "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_HW_SERVICELIST", Value: "INTERNET"},
+		{Name: "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Name", Value: "1_INTERNET_R_VID_"},
+		{Name: "InternetGatewayDevice.DeviceInfo.UpTime", Value: "100"},
+		{Name: "InternetGatewayDevice.DeviceInfo.SerialNumber", Value: "SHOULD-NOT-BE-HERE"},
+	}, "getvalues"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.IndexExtras()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := got[id]
+	if len(ps) == 0 {
+		t.Fatal("没有取到任何首页参数")
+	}
+	names := map[string]bool{}
+	for _, p := range ps {
+		names[p.Name] = true
+	}
+	for _, want := range []string{
+		"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.Name",
+		"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.Status",
+		"InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1.MACAddress",
+		"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.X_HW_SERVICELIST",
+		"InternetGatewayDevice.DeviceInfo.UpTime",
+	} {
+		if !names[want] {
+			t.Errorf("首页取数漏了 %s", want)
+		}
+	}
+	if names["InternetGatewayDevice.DeviceInfo.SerialNumber"] {
+		t.Error("不该把无关参数也取回来")
+	}
+}
