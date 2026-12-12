@@ -117,6 +117,21 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// acquireInform 按「来源指纹 + 设备身份」找会话。
+//
+// 为什么 Inform 不能只按 IP|UA：同一网关后面多台同型号光猫（同固件、同 UA、同一个源 IP）
+// 是完全正常的，它们在 Inform 时**还没拿到自己的 session cookie**，只按 IP|UA 会互相
+// 抢同一个会话 —— 真机上见过两台设备的任务/响应串在一起，FTTR 子设备数据写到了另一台头上。
+func (m *sessionManager) acquireInform(r *http.Request, ident string) *Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := sessionKeyOf(r) + "|" + strings.ToLower(strings.TrimSpace(ident))
+	if s, ok := m.byKey[key]; ok {
+		return s
+	}
+	return m.registerLocked(&Session{ID: newSessionID(), Key: key})
+}
+
 // acquire 找到或新建本次请求所属的会话。
 func (m *sessionManager) acquire(r *http.Request) *Session {
 	m.mu.Lock()

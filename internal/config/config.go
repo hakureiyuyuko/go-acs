@@ -63,7 +63,15 @@ type Config struct {
 	// 设备上报太密时（几十秒一次）不至于每个会话都去枚举一遍。默认 30 秒，0 = 不设下限。
 	AutoRefreshFloor time.Duration
 	// TaskWakeInterval 是「有任务排队就主动唤醒设备」的检查间隔（0 = 关掉这条路）。
-	TaskWakeInterval  time.Duration
+	TaskWakeInterval time.Duration
+	// 时间校准：定期下发 NTP / 时区配置（CurrentLocalTime 只读，不能直接写时间）。
+	// Interval <= 0 关闭；NTP / Zone 留空表示不改这两项，只确保 NTP 处于启用状态。
+	TimeSyncInterval time.Duration
+	// TimeSyncNTPCSV 是命令行/环境里给的逗号分隔服务器；TimeSyncNTP 是解析后的列表。
+	TimeSyncNTPCSV    string
+	TimeSyncNTP       []string
+	TimeSyncZone      string
+	TimeSyncZoneName  string
 	ProbeCapabilities bool
 
 	// 主动唤醒（Connection Request）：给设备发一个 HTTP GET，让它立刻回连开一次会话，
@@ -118,6 +126,7 @@ func Load(args []string) (*Config, error) {
 		AutoRefreshWiFi:      10 * time.Minute,
 		AutoRefreshFloor:     30 * time.Second,
 		TaskWakeInterval:     10 * time.Second,
+		TimeSyncInterval:     6 * time.Hour,
 		ProbeCapabilities:    true,
 		ConnReqEnabled:       true,
 		ConnReqUser:          "acs",
@@ -163,6 +172,14 @@ func Load(args []string) (*Config, error) {
 	fs.BoolVar(&c.AutoFetchWiFi, "auto-fetch-wifi", c.AutoFetchWiFi, "首次纳管/BOOTSTRAP 时自动采集无线概况（看板用）")
 	fs.DurationVar(&c.TaskWakeInterval, "task-wake-interval", c.TaskWakeInterval,
 		"有任务排队时主动发 Connection Request 叫设备的检查间隔（0 = 关闭，只等设备周期性上报）")
+	fs.DurationVar(&c.TimeSyncInterval, "time-sync-interval", c.TimeSyncInterval,
+		"定期给设备下发 NTP/时区配置的间隔（0 = 关闭；CurrentLocalTime 只读，不能直接写时间）")
+	fs.StringVar(&c.TimeSyncNTPCSV, "time-sync-ntp", c.TimeSyncNTPCSV,
+		"要下发的 NTP 服务器（逗号分隔，最多 5 个；留空 = 不改）")
+	fs.StringVar(&c.TimeSyncZone, "time-sync-zone", c.TimeSyncZone,
+		"要下发的时间时区（如 +08:00；留空 = 不改）")
+	fs.StringVar(&c.TimeSyncZoneName, "time-sync-zone-name", c.TimeSyncZoneName,
+		"时区名称（如 \"Beijing, Chongqing, Hong Kong, Urumqi\"；留空 = 不改）")
 	fs.DurationVar(&c.AutoRefreshWiFi, "auto-refresh-wifi", c.AutoRefreshWiFi,
 		"概览数据（无线/以太网口/FTTR）兜底刷新间隔（0 = 只在首次纳管时采一次）")
 	fs.DurationVar(&c.AutoRefreshFloor, "overview-refresh-min", c.AutoRefreshFloor,
@@ -252,9 +269,28 @@ func fromEnv(c *Config) {
 			c.AutoRefreshFloor = d
 		}
 	}
+	if v := os.Getenv("ACS_TIME_SYNC_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.TimeSyncInterval = d
+		}
+	}
+	if v := os.Getenv("ACS_TIME_SYNC_NTP"); v != "" {
+		c.TimeSyncNTPCSV = v
+	}
+	if v := os.Getenv("ACS_TIME_SYNC_ZONE"); v != "" {
+		c.TimeSyncZone = v
+	}
+	if v := os.Getenv("ACS_TIME_SYNC_ZONE_NAME"); v != "" {
+		c.TimeSyncZoneName = v
+	}
 	if v := os.Getenv("ACS_TASK_WAKE_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			c.TaskWakeInterval = d
+		}
+	}
+	for _, part := range strings.Split(c.TimeSyncNTPCSV, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			c.TimeSyncNTP = append(c.TimeSyncNTP, v)
 		}
 	}
 	if v := os.Getenv("ACS_PROBE_CAPABILITIES"); v != "" {

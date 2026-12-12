@@ -152,6 +152,10 @@ uppercased, hyphens replaced with underscores).
 | `-task-wake-interval` | `ACS_TASK_WAKE_INTERVAL` | `10s` | How often to send a Connection Request when tasks are queued (`0` = off: wait for periodic reports) |
 | `-auto-refresh-wifi` | `ACS_AUTO_REFRESH_WIFI` | `10m` | Fallback refresh interval for the overview data (wireless / client overview + **Ethernet ports** + **FTTR sub-devices**) (`0` = collect only once at onboarding) |
 | `-overview-refresh-min` | `ACS_OVERVIEW_REFRESH_MIN` | `30s` | Minimum interval between overview refreshes triggered by the device's **own periodic report** (`0` = no floor) |
+| `-time-sync-interval` | `ACS_TIME_SYNC_INTERVAL` | `6h` | Periodically push NTP / time zone settings (`0` = off; TR-069 `CurrentLocalTime` is read-only, the clock itself cannot be written) |
+| `-time-sync-ntp` | `ACS_TIME_SYNC_NTP` | empty | NTP servers to push (comma separated, up to 5; empty = leave unchanged) |
+| `-time-sync-zone` | `ACS_TIME_SYNC_ZONE` | empty | Time zone to push (e.g. `+08:00`; empty = leave unchanged) |
+| `-time-sync-zone-name` | `ACS_TIME_SYNC_ZONE_NAME` | empty | Zone name (e.g. `Beijing, Chongqing, Hong Kong, Urumqi`) |
 | `-probe-capabilities` | `ACS_PROBE_CAPABILITIES` | `true` | Run capability probing once on onboarding (decides UI blocks) |
 | `-log-level` | `ACS_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `-log-soap` | `ACS_LOG_SOAP` | `false` | Print raw SOAP messages (for troubleshooting) |

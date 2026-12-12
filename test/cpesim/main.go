@@ -667,9 +667,11 @@ func (s *simulator) buildParams(root, specVersion string) {
 	for i := 1; i <= s.fttr; i++ {
 		inst := i*3 - 2
 		ap := root + fmt.Sprintf("X_HW_APDevice.%d.", inst)
-		set(ap+"SerialNumber", fmt.Sprintf("SUBSN%06d", i), "string")
+		// 子机 SN 要跟主机走（真机上子机 SN 是唯一的；写死会让多台模拟机的子机撞号，
+		// 被 ACS 的归属去重当成同一台）
+		set(ap+"SerialNumber", fmt.Sprintf("%s-SUB%d", s.serial, i), "string")
 		set(ap+"DeviceType", "K251-20", "string")
-		set(ap+"APMacAddr", fmt.Sprintf("02:00:00:00:00:%02X", i), "string")
+		set(ap+"APMacAddr", fmt.Sprintf("02:00:00:%02X:%02X:%02X", byte(s.serial[0]), byte(s.serial[len(s.serial)/2]), byte(i)), "string")
 		set(ap+"ApOnlineFlag", "1", "string")
 		set(ap+"DeviceStatus", "OK", "string")
 		set(ap+"ManufacturerOUI", "00259E", "string")

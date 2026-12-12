@@ -132,6 +132,10 @@ go build -o cpesim ./test/cpesim
 | `-task-wake-interval` | `ACS_TASK_WAKE_INTERVAL` | `10s` | 有任务排队就主动发 Connection Request 叫设备的检查间隔（`0` = 关闭，只等设备周期性上报）|
 | `-auto-refresh-wifi` | `ACS_AUTO_REFRESH_WIFI` | `10m` | 概览数据（无线 / 终端概况 + **以太网口** + **FTTR 子设备**）的**兜底**刷新间隔（`0` = 只在首次纳管时采一次）|
 | `-overview-refresh-min` | `ACS_OVERVIEW_REFRESH_MIN` | `30s` | 设备**主动周期上报**时顺手刷新概览的最短间隔（`0` = 不设下限）|
+| `-time-sync-interval` | `ACS_TIME_SYNC_INTERVAL` | `6h` | 定期给设备下发 NTP / 时区配置（`0` = 关闭；TR-069 的 `CurrentLocalTime` 只读，不能直接写时间）|
+| `-time-sync-ntp` | `ACS_TIME_SYNC_NTP` | 空 | 要下发的 NTP 服务器（逗号分隔，最多 5 个；留空 = 不改）|
+| `-time-sync-zone` | `ACS_TIME_SYNC_ZONE` | 空 | 要下发的时间时区（如 `+08:00`；留空 = 不改）|
+| `-time-sync-zone-name` | `ACS_TIME_SYNC_ZONE_NAME` | 空 | 时区名称（如 `Beijing, Chongqing, Hong Kong, Urumqi`）|
 | `-probe-capabilities` | `ACS_PROBE_CAPABILITIES` | `true` | 纳管时做一次能力探测（决定界面区块）|
 | `-log-level` | `ACS_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `-log-soap` | `ACS_LOG_SOAP` | `false` | 打印原始 SOAP 报文（排障用）|

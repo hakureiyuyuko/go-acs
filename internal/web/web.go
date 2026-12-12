@@ -680,6 +680,30 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 
 	// FTTR 子设备：**探测不到就整块不显示**（不是显示一个空区块）
 	fttr, hasFttr := FttrOverview(params)
+	// 同一台子机可能被多台主机上报（FTTR 组网里边缘设备也会看到同一批子机，
+	// SN / MAC 完全相同）。子机物理上只属于一台主机：只归**最早纳管**的那台，
+	// 别的设备页面上不再重复显示，也不把它的终端算进这台设备。
+	hiddenFttr := map[int]bool{}
+	if len(fttr) > 0 {
+		serials := make([]string, 0, len(fttr))
+		for _, n := range fttr {
+			if strings.TrimSpace(n.Serial) != "" {
+				serials = append(serials, n.Serial)
+			}
+		}
+		if owners, oerr := s.store.FttrOwnership(serials); oerr == nil {
+			kept := fttr[:0]
+			for _, n := range fttr {
+				if id, ok := owners[n.Serial]; ok && id != 0 && id != d.ID {
+					hiddenFttr[n.Instance] = true
+					continue
+				}
+				kept = append(kept, n)
+			}
+			fttr = kept
+			hasFttr = len(fttr) > 0
+		}
+	}
 	// 以太网口（详情页「以太网口」区块）：设备不报这类对象就整块不显示
 	lanEth, hasLanEth := LanEthOverview(params)
 	// WAN 连接：同样，没这类参数就不渲染
@@ -694,7 +718,17 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 
 	// 关联终端树：主机 + 各子设备。真机上主机自己一台终端都没有，终端全在子光猫上，
 	// 所以「终端数」必须把子设备算进来，而且要点得开、能看出是谁连的。
-	clients := BuildClientTree(params, fttr)
+	clientParams := params
+	if len(hiddenFttr) > 0 {
+		clientParams = make([]store.Param, 0, len(params))
+		for _, p := range params {
+			if inst, ok := fttrParamInstance(p.Name); ok && hiddenFttr[inst] {
+				continue
+			}
+			clientParams = append(clientParams, p)
+		}
+	}
+	clients := BuildClientTree(clientParams, fttr)
 	bandClients, subClients := BuildClientViews(clients, fttr)
 	subClientsBy := map[int]SubClientsView{}
 	for _, v := range subClients {
@@ -742,6 +776,26 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		"DefaultPath": defaultFetchPath(d),
 	}
 	s.renderLang(w, r, "device.html", data)
+}
+
+// fttrParamInstance 从参数名里取出 X_HW_APDevice.<n>. 的 n。
+func fttrParamInstance(name string) (int, bool) {
+	const marker = ".x_hw_apdevice."
+	low := strings.ToLower(name)
+	i := strings.Index(low, marker)
+	if i < 0 {
+		return 0, false
+	}
+	rest := name[i+len(marker):]
+	j := strings.IndexByte(rest, '.')
+	if j <= 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest[:j])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {

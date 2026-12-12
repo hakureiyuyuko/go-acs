@@ -167,11 +167,16 @@ func FttrOverview(params []store.Param) ([]FttrNode, bool) {
 
 	out := make([]FttrNode, 0, len(byInst))
 	for _, n := range byInst {
+		// 没有任何身份信息（型号 / 序列号 / MAC 全空）的实例不是子设备 ——
+		// 真机上见过只挂了无线配置的空实例，显示出来就是一行「- / - / 离线」。
+		if strings.TrimSpace(n.Model) == "" && strings.TrimSpace(n.Serial) == "" && strings.TrimSpace(n.MAC) == "" {
+			continue
+		}
 		out = append(out, *n)
 	}
 	// 实例号不连续是常态（真机上是 1/2/4），按号排序更符合直觉
 	sort.Slice(out, func(i, j int) bool { return out[i].Instance < out[j].Instance })
-	return out, true
+	return out, len(out) > 0
 }
 
 // ---------- 组网模式与光功率 ----------

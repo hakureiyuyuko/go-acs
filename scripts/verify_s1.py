@@ -904,7 +904,7 @@ def main():
         st, h = get(f"/devices/{fid}")
         check("详情页显示了「FTTR 子设备」区块", "FTTR 子设备" in h)
         check("区块里报了子设备台数", "共 2 台子设备" in h)
-        check("子设备序列号正确", "SUBSN000001" in h and "SUBSN000002" in h)
+        check("子设备序列号正确", "-SUB1" in h and "-SUB2" in h)
         sec = h.split("FTTR 子设备", 1)[1]
         # 只看每行的第一个单元格（就是实例号），别把后面的“信号=0”当成实例号
         insts = re.findall(r'<tr>\s*<td class="mono">(\d+)</td>', sec)

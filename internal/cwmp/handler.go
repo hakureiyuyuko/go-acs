@@ -165,7 +165,14 @@ type Config struct {
 	OverviewRefreshFloor time.Duration
 	// TaskWakeInterval 是「有任务排队就主动唤醒设备」的检查间隔（0 = 关掉）。
 	// 见 DispatchPendingTasks：我们发起的动作不该干等设备周期性上报。
-	TaskWakeInterval  time.Duration
+	TaskWakeInterval time.Duration
+
+	// 时间校准：定期下发 NTP / 时区配置（CurrentLocalTime 只读，不能直接写时间）。
+	// TimeSyncInterval <= 0 表示关掉；NTP / 时区留空表示只确保 Enable=1、不改这两项。
+	TimeSyncInterval  time.Duration
+	TimeSyncNTP       []string
+	TimeSyncZone      string
+	TimeSyncZoneName  string
 	ProbeCapabilities bool // 首次纳管时是否探测设备能力（如有没有 FTTR 子设备）
 	MaxBodyBytes      int64
 	LogRawSOAP        bool
@@ -277,6 +284,9 @@ func (s *Server) StartJanitor(ctx context.Context) {
 	// 任务派发：凡是我们这边发起的动作（采集、下发、诊断、重启…），
 	// 都主动走 Connection Request 把设备叫起来干活，而不是干等它周期性上报。
 	// 被动等上报只适用于设备自己发起的上报（那时任务顺手就带下去了）。
+	// 时间校准（NTP / 时区）
+	s.StartTimeSync(ctx)
+
 	if s.cfg.TaskWakeInterval > 0 {
 		go func() {
 			t := time.NewTicker(s.cfg.TaskWakeInterval)
@@ -1187,7 +1197,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess := s.sess.acquire(r)
+	// 先读报文：Inform 里带着设备身份，会话要按它来分。
+	// （同一网关后多台同型号光猫时，IP + User-Agent 完全一样，只靠它们会把
+	//  两台设备的任务/响应串到一个会话里 —— 真机上出过数据写到另一台头上的事故。）
+	body, err := readBody(r, s.cfg.MaxBodyBytes)
+	if err != nil {
+		s.log.Warn("读取请求体失败", "remote", r.RemoteAddr, "err", err)
+		http.Error(w, "400 Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	var (
+		env    *Envelope
+		inform *Inform
+	)
+	var parseErr error
+	if len(bytes.TrimSpace(body)) > 0 {
+		root, perr := ParseXML(bytes.NewReader(body))
+		if perr != nil {
+			parseErr = fmt.Errorf("XML 解析失败: %w", perr)
+		} else if env, perr = ParseEnvelope(root); perr != nil {
+			parseErr = fmt.Errorf("信封结构异常: %w", perr)
+		} else if env.Method != nil && env.Method.Local == "Inform" {
+			if inf, ierr := ParseInform(env.Method); ierr == nil {
+				inform = inf
+			}
+		}
+	}
+
+	// 会话归属：Inform 按「来源指纹 + OUI|型号|序列号」，其余请求按 cookie（退回来源指纹）。
+	var sess *Session
+	if inform != nil {
+		ident := inform.DeviceID.OUI + "|" + inform.DeviceID.ProductClass + "|" + inform.DeviceID.SerialNumber
+		sess = s.sess.acquireInform(r, ident)
+	} else {
+		sess = s.sess.acquire(r)
+	}
+	if s.log.Enabled(context.Background(), slog.LevelDebug) {
+		_, cerr := r.Cookie(sessionCookieName)
+		s.log.Debug("CWMP 请求归属", "session", sess.ID, "key", sess.Key,
+			"remote", r.RemoteAddr, "cookie", cerr == nil, "device", sess.DeviceID)
+	}
 	if !sess.tryLock(s.cfg.LockWait) {
 		// 同一会话并发进来（CPE 不该这么干）：让它稍后重试
 		s.log.Warn("会话被占用，要求 CPE 稍后重试", "session", sess.ID)
@@ -1203,12 +1253,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Server", "light-acs")
 	w.Header().Set("SOAPServer", "light-acs")
 
-	body, err := readBody(r, s.cfg.MaxBodyBytes)
-	if err != nil {
-		s.log.Warn("读取请求体失败", "session", sess.ID, "err", err)
-		http.Error(w, "400 Bad Request", http.StatusBadRequest)
-		return
-	}
 	if s.cfg.LogRawSOAP && len(body) > 0 {
 		s.log.Debug("CPE 报文", "session", sess.ID, "body", string(body))
 	}
@@ -1219,16 +1263,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	root, err := ParseXML(bytes.NewReader(body))
-	if err != nil {
-		s.log.Warn("XML 解析失败", "session", sess.ID, "err", err)
-		s.writeEnvelope(w, sess, "", FaultBody(FaultInvalidArguments, "无法解析报文: "+err.Error()))
-		return
-	}
-	env, err := ParseEnvelope(root)
-	if err != nil {
-		s.log.Warn("信封结构异常", "session", sess.ID, "err", err)
-		s.writeEnvelope(w, sess, "", FaultBody(FaultInvalidArguments, err.Error()))
+	if parseErr != nil {
+		s.log.Warn("报文解析失败", "session", sess.ID, "err", parseErr)
+		s.writeEnvelope(w, sess, "", FaultBody(FaultInvalidArguments, parseErr.Error()))
 		return
 	}
 	if env.CWMPNS != "" {

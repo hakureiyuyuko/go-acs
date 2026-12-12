@@ -2120,3 +2120,39 @@ v1.3.0 已用这个流程重发（删掉本地编译的资产，由 CI 重新编
 
 现在这台机器显示：2.4G `11be / AES`、5G `11ax / AES`，与设备实际一致。
 单测 `TestWifiOverviewFieldPrecedence` 钉住（含「Standard 缺失才退回 X_HW_Standard」）。S1 421/0。
+
+## 多台同型号光猫：会话串线（2026-12-12，重要）
+
+用户新接的 HN8546X6N（192.168.50.24）和已有的 V271-20（192.168.50.23）都在同一个网关后面：
+**源 IP 相同、User-Agent 相同**（`HW_WAP_CWMP_V02`），而且 Inform 是每个会话的第一个请求 ——
+此时设备还没拿到 ACS 下发的 session cookie。会话兜底指纹 `IP|UA` 撞在一起，两台设备的
+任务/响应被塞进同一个 Session：日志里能看到 `device_id=0`、`path=""` 的错位响应，
+device 10 的 FTTR 子设备参数写成了 device 2 的，WAN 取值也只存下一条。
+
+改法：**Inform 按设备身份分会话**。`ServeHTTP` 先读报文，认出是 Inform 就用
+`OUI|ProductClass|SerialNumber` 拼进会话 key（`sessionManager.acquireInform`）；
+其它请求仍按 cookie（退回来源指纹）。设备在第一次响应后就会带着自己的 cookie 回来。
+
+## FTTR 子机归属：按 WiFi 同步关系（2026-12-12）
+
+FTTR 组网里边缘设备也会上报同一批子机（同 SN / MAC），两台主机都会报。
+子机的 WiFi 是从**真正的主人**同步下来的，所以用 SSID 做归属判断：
+
+- 对每个上报该子机的主机，算「主机 SSID ∩ 子机 SSID」命中数；
+- 取命中最多的那台（并列取最早纳管）；全都为 0 时退回最早纳管；
+- 不属于本机的子机不显示，也不把它的终端算进本机。
+
+另外：型号/序列号/MAC 全空的实例不是子设备（真机上见过只挂无线配置的空实例），不显示。
+
+## 时间校准：NTP / 时区，不是「写时间」（2026-12-12，用户问）
+
+TR-069 的 `Time.CurrentLocalTime` 是只读的，**不能直接下发当前时间**。能下发的是：
+`Time.Enable`、`Time.LocalTimeZone(+Name)`、`Time.NTPServer1..5`、`Time.X_HW_SynInterval`。
+真机（华为）没有 `NTPReload` 字段，所以做法是「定时确认 NTP 配置在位」：
+
+- `-time-sync-interval`（默认 6h，0=关）起后台任务，对所有在线设备：
+  - 没采过 `Time.` 子树的先枚举一次（不瞎写）；
+  - 已有参数时，只下发「设备有、可写、值确实要变」的字段：`Enable=1`、
+    配置的时区/时区名、配置的 NTP 服务器；
+- 本机实例配了 `+08:00` + `ntp.aliyun.com,time.windows.com`，三台真机实测下发并读回成功；
+  设备 9 原来 `Enable=0`、UTC、美国 NTP，现在已切到 +08:00 + 阿里云。
