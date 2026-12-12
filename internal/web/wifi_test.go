@@ -328,3 +328,36 @@ func TestWifiOverviewEmpty(t *testing.T) {
 		t.Errorf("无关参数不该进 WiFi 概览，实际 %+v", got)
 	}
 }
+
+// 真机 HN8546X6N 的 5G SSID：Standard=11ax，但 X_HW_Standard=11be（支持的制式里没有 be）。
+// 概况要以 SSID 自己的 Standard 为准；加密算法同理，WPA2 的 IEEE11i 优先。
+func TestWifiOverviewFieldPrecedence(t *testing.T) {
+	b := "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5."
+	bands := WifiOverview([]store.Param{
+		{Name: b + "SSID", Value: "ASUS_AC18U_5G"},
+		{Name: b + "X_HW_RFBand", Value: "5GHz"},
+		{Name: b + "Standard", Value: "11ax"},
+		{Name: b + "X_HW_Standard", Value: "11be"},
+		{Name: b + "IEEE11iEncryptionModes", Value: "AESEncryption"},
+		{Name: b + "X_HW_WPAand11iEncryptionModes", Value: "TKIPandAESEncryption"},
+	})
+	if len(bands) != 1 {
+		t.Fatalf("应只有 1 个频段，得到 %+v", bands)
+	}
+	if bands[0].Standard != "11ax" {
+		t.Errorf("标准应取 SSID 的 Standard=11ax，得到 %q", bands[0].Standard)
+	}
+	if bands[0].Security != "AES" {
+		t.Errorf("加密算法应取 IEEE11i=AES，得到 %q", bands[0].Security)
+	}
+
+	// Standard 缺失时才退回 X_HW_Standard
+	bands = WifiOverview([]store.Param{
+		{Name: b + "SSID", Value: "x"},
+		{Name: b + "X_HW_RFBand", Value: "5GHz"},
+		{Name: b + "X_HW_Standard", Value: "11be"},
+	})
+	if len(bands) != 1 || bands[0].Standard != "11be" {
+		t.Errorf("Standard 缺失时应退回 X_HW_Standard，得到 %+v", bands)
+	}
+}

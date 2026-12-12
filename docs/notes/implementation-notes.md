@@ -2090,3 +2090,33 @@ S1 421/0（详情页的折叠区块、分页、自动刷新等断言都没变）
 
 v1.3.0 已用这个流程重发（删掉本地编译的资产，由 CI 重新编译上传，
 下载回来 `sha256sum -c` 两个包都 OK）。
+
+## 新机型适配：HN8546X6N 的无线字段互相矛盾（2026-12-12）
+
+用户新接了一台 **HN8546X6N**（FTTR 主机，带 1 台 K251-20 子机），面板上的无线显示不对。
+查下来不是没采到，而是**同一台设备上几个字段互相矛盾**：
+
+| 字段 | 2.4G（实例 1） | 5G（实例 5） |
+| --- | --- | --- |
+| `Standard`（SSID 自己的制式） | 11be | **11ax** |
+| `X_HW_Standard` | 11be | **11be** |
+| `X_HW_SupportedStandards` | b,g,n,ax,**be** | a,n,ac,**ax** |
+| `IEEE11iEncryptionModes`（WPA2） | AES | AES |
+| `X_HW_WPAand11iEncryptionModes` | **TKIPandAES** | AES |
+| `BeaconType` | 11i | WPA2/WPA3 |
+
+旧逻辑里 `X_HW_Standard` 会覆盖 `Standard`，加密算法取的是 `X_HW_WPAand11iEncryptionModes` ——
+于是**详情页显示 11be + TKIPandAES，编辑页却是 11ax + AES**，两张表对不上。
+
+5G 的 `X_HW_SupportedStandards` 里没有 be，说明这个 SSID 实际就是 11ax；
+`Standard` 才是 SSID 自己的配置，`X_HW_Standard` 更像射频/芯片能力。
+
+改法（`WifiOverview`）：
+
+- **标准**：`Standard` 优先，缺失时才退回 `X_HW_Standard`；
+- **加密算法**：`IEEE11iEncryptionModes`（WPA2）优先，其次 `X_HW_WPAand11i…`、`WPAEncryptionModes`、
+  最后 `BeaconType`；顺带把原始值换成人话（`AESEncryption` → `AES`、`TKIPandAESEncryption` → `AES+TKIP`），
+  和编辑页下拉框一致。
+
+现在这台机器显示：2.4G `11be / AES`、5G `11ax / AES`，与设备实际一致。
+单测 `TestWifiOverviewFieldPrecedence` 钉住（含「Standard 缺失才退回 X_HW_Standard」）。S1 421/0。

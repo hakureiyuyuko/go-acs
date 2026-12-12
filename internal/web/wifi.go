@@ -84,6 +84,13 @@ func WifiOverview(params []store.Param) []WifiBand {
 	type acc struct {
 		band WifiBand
 		ssid string
+		// 同一台设备上这几个字段可能互相矛盾（真机见过：SSID 的 Standard=11ax，
+		// 但 X_HW_Standard=11be，支持的制式里又没有 be）。分开存，最后按优先级取。
+		std, stdXHW string
+		cipherIEEE  string // IEEE11iEncryptionModes（WPA2 的算法，最可信）
+		cipherXHW   string // X_HW_WPAand11iEncryptionModes（华为混合模式）
+		cipherWPA   string // WPAEncryptionModes（WPA1）
+		beaconType  string // BeaconType（认证方式的兜底）
 	}
 	byInst := map[int]*acc{}
 
@@ -118,19 +125,18 @@ func WifiOverview(params []store.Param) []WifiBand {
 			a.band.BSSID = v
 		case "channel":
 			a.band.Channel = v
-		case "standard", "x_hw_standard":
-			if v != "" {
-				a.band.Standard = v
-			}
+		case "standard":
+			a.std = v
+		case "x_hw_standard":
+			a.stdXHW = v
+		case "ieee11iencryptionmodes":
+			a.cipherIEEE = v
+		case "x_hw_wpaand11iencryptionmodes":
+			a.cipherXHW = v
+		case "wpaencryptionmodes":
+			a.cipherWPA = v
 		case "beacontype":
-			// 仅在没拿到更具体的加密方式时，用它兜底显示认证类型
-			if a.band.Security == "" {
-				a.band.Security = v
-			}
-		case "wpaencryptionmodes", "x_hw_wpaand11iencryptionmodes":
-			if v != "" {
-				a.band.Security = v
-			}
+			a.beaconType = v
 		case "totalassociations", "associateddevicenumberofentries":
 			a.band.Clients = v
 		case "status":
@@ -200,6 +206,11 @@ func WifiOverview(params []store.Param) []WifiBand {
 	for _, a := range byInst {
 		b := a.band
 		b.SSID = a.ssid
+		// 标准：SSID 自己的 Standard 优先，没有再退回 X_HW_Standard
+		b.Standard = firstNonEmpty(a.std, a.stdXHW)
+		// 加密算法：WPA2 的 IEEE11i 字段最可信，其次华为混合模式，再 WPA1，
+		// 最后才用认证方式兜底（以前这是“表格显示 AES+ TKIP、编辑页显示 AES”的根源）
+		b.Security = cipherLabel(firstNonEmpty(a.cipherIEEE, a.cipherXHW, a.cipherWPA, a.beaconType))
 		b.Label = bandLabel(b.Band, b.Instance)
 		b.Note = bandNote(b.Label, b.Band)
 		b.Empty = b.SSID == "" && b.Channel == "" && b.Standard == "" && b.Status == ""
@@ -216,6 +227,30 @@ func WifiOverview(params []store.Param) []WifiBand {
 		return out[i].Instance < out[j].Instance
 	})
 	return out
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// cipherLabel 把设备的原始算法名换成人话（和编辑页下拉框一致）。
+func cipherLabel(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "aesencryption":
+		return "AES"
+	case "tkipencryption":
+		return "TKIP"
+	case "tkipandaesencryption", "aesandtkipencryption":
+		return "AES+TKIP"
+	case "none", "不加密":
+		return "不加密"
+	}
+	return v
 }
 
 // rank 用于排序：2.4G 在前、5G 次之、未知/其它垫底。
