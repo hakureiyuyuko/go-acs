@@ -384,11 +384,43 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// 「无线终端」列跟详情页用同一套口径：主机 + 子光猫上的已连终端之和
 	// （条目数之外残留的行不算，见 BuildClientTree）。
 	clientCounts := map[int64]int{}
+	// 子机归属先算一次（同一台子机可能被多台主机上报，详见 FttrOwnership）
+	var apSerials []string
+	for _, ps := range extras {
+		for _, p := range ps {
+			if isFttrSerialParam(p.Name) && strings.TrimSpace(p.Value) != "" {
+				apSerials = append(apSerials, strings.TrimSpace(p.Value))
+			}
+		}
+	}
+	fttrOwners, _ := s.store.FttrOwnership(apSerials)
+	// 子机实例 → 序列号（首页的汇总参数里没有 SN，得从 extras 里单独建索引）
+	fttrSerial := map[int64]map[int]string{}
+	for dev, ps := range extras {
+		for _, p := range ps {
+			if !isFttrSerialParam(p.Name) {
+				continue
+			}
+			inst, ok := fttrParamInstance(p.Name)
+			if !ok {
+				continue
+			}
+			if fttrSerial[dev] == nil {
+				fttrSerial[dev] = map[int]string{}
+			}
+			fttrSerial[dev][inst] = strings.TrimSpace(p.Value)
+		}
+	}
 	for _, d := range all {
 		// 先算无线概况：按 SSID 搜索要用到它，表格里的「无线终端」也跟详情页同一口径
-		// （主机 + 子光猫上的已连终端之和，条目数之外残留的行不算，见 BuildClientTree）。
-		bands := WifiOverview(wifiParams[d.ID])
-		tree := BuildClientTree(wifiParams[d.ID], nil)
+		// （主机 + **归属本机**的子光猫终端之和，条目数之外残留的行不算，见 BuildClientTree）。
+		myParams := fttrOwnedParams(d.ID, wifiParams[d.ID], fttrOwners, fttrSerial[d.ID])
+		if s.log != nil {
+			s.log.Debug("首页终端统计", "device", d.ID, "params", len(wifiParams[d.ID]),
+				"kept", len(myParams), "owners", len(fttrOwners), "serials", len(apSerials))
+		}
+		bands := WifiOverview(myParams)
+		tree := BuildClientTree(myParams, nil)
 		n := 0
 		for _, g := range tree.Groups() {
 			n += len(g.Clients)
@@ -683,7 +715,14 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 	// 同一台子机可能被多台主机上报（FTTR 组网里边缘设备也会看到同一批子机，
 	// SN / MAC 完全相同）。子机物理上只属于一台主机：只归**最早纳管**的那台，
 	// 别的设备页面上不再重复显示，也不把它的终端算进这台设备。
+	// 参数里出现的所有 AP 实例先都当作「不进终端树」，最后只放行真正归属本机的子机。
+	// 这样既排除了归属别的主机的子机，也排除了没有身份信息的空 AP 实例。
 	hiddenFttr := map[int]bool{}
+	for _, p := range params {
+		if inst, ok := fttrParamInstance(p.Name); ok {
+			hiddenFttr[inst] = true
+		}
+	}
 	if len(fttr) > 0 {
 		serials := make([]string, 0, len(fttr))
 		for _, n := range fttr {
@@ -695,14 +734,17 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 			kept := fttr[:0]
 			for _, n := range fttr {
 				if id, ok := owners[n.Serial]; ok && id != 0 && id != d.ID {
-					hiddenFttr[n.Instance] = true
-					continue
+					continue // 归属别的主机：不显示、终端也不算
 				}
 				kept = append(kept, n)
 			}
 			fttr = kept
 			hasFttr = len(fttr) > 0
 		}
+	}
+	// 保留下来的子机才允许把终端算进来
+	for _, n := range fttr {
+		delete(hiddenFttr, n.Instance)
 	}
 	// 以太网口（详情页「以太网口」区块）：设备不报这类对象就整块不显示
 	lanEth, hasLanEth := LanEthOverview(params)

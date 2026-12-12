@@ -98,3 +98,29 @@ func ParamSuffix(params []store.Param, suffix string) string {
 	}
 	return ""
 }
+
+// isFttrSerialParam 判断是不是子机序列号参数（用于批量算归属）。
+func isFttrSerialParam(name string) bool {
+	low := strings.ToLower(name)
+	return strings.Contains(low, ".x_hw_apdevice.") && strings.HasSuffix(low, ".serialnumber")
+}
+
+// fttrOwnedParams 只保留「归属本机」的子机参数（终端统计用）。
+//
+// 不归本机的子机（别的主机上报的、或没有序列号的空实例）整块剔除 —— 否则
+// 首页的「无线终端」会把别人家的终端算进来。
+func fttrOwnedParams(deviceID int64, params []store.Param, owners map[string]int64, serial map[int]string) []store.Param {
+	out := make([]store.Param, 0, len(params))
+	for _, p := range params {
+		inst, ok := fttrParamInstance(p.Name)
+		if !ok {
+			out = append(out, p)
+			continue
+		}
+		sn := serial[inst]
+		if sn != "" && owners[sn] == deviceID {
+			out = append(out, p)
+		}
+	}
+	return out
+}
