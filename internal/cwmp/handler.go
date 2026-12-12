@@ -966,6 +966,34 @@ func (s *Server) EnqueueFetchLanEth(deviceID int64) (int64, error) {
 	})
 }
 
+// refreshWANIfDue 到点刷新 WAN 连接概况。
+//
+// 之前 WAN 只在纳管 / BOOTSTRAP 时采一次：新建的连接拨号成功后界面还停在
+// 「Connecting / 0.0.0.0」，要等设备重启才更新。现在跟 WiFi / FTTR 一个节奏。
+func (s *Server) refreshWANIfDue(deviceID int64, periodic bool) {
+	if s.cfg.WiFiRefreshInterval <= 0 {
+		return
+	}
+	// 用 ConnectionStatus 判断「上次采集时间」：Inform 本身就带 ExternalIPAddress，
+	// 拿整棵 WANDevice 的最新时间会永远等于「刚才」，刷新就永远不触发。
+	// ConnectionStatus 只有我们主动取值时才会更新。
+	_, last, ok := s.store.LastParamLike(deviceID, []string{
+		"%.wanipconnection.%.connectionstatus",
+		"%.wanpppconnection.%.connectionstatus",
+	})
+	if !ok {
+		return
+	}
+	if !s.overviewDue(last, periodic) {
+		return
+	}
+	if _, err := s.EnqueueFetchWAN(deviceID); err != nil {
+		s.log.Warn("入队刷新 WAN 概况失败", "device_id", deviceID, "err", err)
+		return
+	}
+	s.log.Info("WAN 连接概况到期，已安排刷新", "device_id", deviceID)
+}
+
 // refreshLanEthIfDue 到点刷新以太网口概况。
 //
 // 为什么值得定期刷：网口插没插线、协商到多少速率是会变的（用户把网线换到另一个口上），
@@ -1452,6 +1480,8 @@ func (s *Server) onInform(w http.ResponseWriter, r *http.Request, sess *Session,
 		s.refreshFttrIfDue(deviceID, periodic)
 		// 以太网口概况同理：网线插拔/协商速率会变
 		s.refreshLanEthIfDue(deviceID, periodic)
+		// WAN 连接（新建后拨号成功、IP 变化）也要跟着更新
+		s.refreshWANIfDue(deviceID, periodic)
 	}
 
 	if s.cfg.AutoFetchWiFi && (created || inf.HasEvent("0 BOOTSTRAP")) {

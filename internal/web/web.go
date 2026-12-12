@@ -737,6 +737,13 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 	// 无线概况：终端列改成「主机 + 子机」的合计
 	wifiBands := WifiOverview(wifiParams[id])
 	WireBandClients(wifiBands, clients)
+	// 详情页的「无线设置」弹窗：每个频段一个，字段与独立编辑页一致
+	wifiForms := make([]WifiFormView, 0, len(wifiBands))
+	for _, b := range wifiBands {
+		if fs := WifiForm(b.Instance, wifiParams[id]); len(fs) > 0 {
+			wifiForms = append(wifiForms, WifiFormView{Instance: b.Instance, Label: b.Label, Note: b.Note, Fields: fs})
+		}
+	}
 
 	data := map[string]any{
 		"Device":             d,
@@ -767,6 +774,7 @@ func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
 		"Informs":            informs,
 		"Pending":            pending,
 		"WiFi":               wifiBands,
+		"WifiForms":          wifiForms,
 		"BandClients":        bandClients,
 		"SubClients":         subClientsBy,
 		"SubClientsList":     subClients,
@@ -859,6 +867,9 @@ func (s *Server) handleWifiSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := "/devices/" + strconv.FormatInt(id, 10) + "/wifi/" + strconv.Itoa(inst)
+	// 从详情页的弹窗提交时回详情页，并给一条提示；直接打开编辑页时仍回编辑页
+	detail := "/devices/" + strconv.FormatInt(id, 10)
+	toDetail := strings.TrimSpace(r.FormValue("next")) == detail
 
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "表单解析失败", http.StatusBadRequest)
@@ -918,6 +929,10 @@ func (s *Server) handleWifiSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(sets) == 0 {
+		if toDetail {
+			http.Redirect(w, r, detail+"?msg="+url.QueryEscape("没有检测到改动，未下发任何参数。"), http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, back+"?queued=none", http.StatusSeeOther)
 		return
 	}
@@ -927,6 +942,11 @@ func (s *Server) handleWifiSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.ctrl.SetParameters(id, sets); err != nil {
 		http.Error(w, "入队失败: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if toDetail {
+		msg := fmt.Sprintf("已入队 %d 个无线参数的修改，设备会主动唤醒并下发；结果在下面的任务列表里。", len(sets))
+		http.Redirect(w, r, detail+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, back+"?queued="+strconv.Itoa(len(sets)), http.StatusSeeOther)

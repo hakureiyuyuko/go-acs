@@ -96,58 +96,6 @@
   </div>
   {{end}}
 
-  <h2>{{T "高级：直接设置任意参数"}}</h2>
-  <div class="hint" style="margin:-6px 0 10px">
-    {{T "可直接指定表单里没有的参数。"}}
-  </div>
-  <form method="post" action="/devices/{{.Device.ID}}/wifi/{{.Band.Instance}}" class="wform">
-    <div class="wrow">
-      <div class="wlabel">{{T "参数名"}}</div>
-      <div class="winput"><input type="text" name="adv_name" style="width:520px"
-             placeholder="InternetGatewayDevice.LANDevice.1.WLANConfiguration.{{.Band.Instance}}.X_HW_HT20"></div>
-    </div>
-    <div class="wrow">
-      <div class="wlabel">{{T "值"}}</div>
-      <div class="winput"><input type="text" name="adv_value" style="width:260px"></div>
-    </div>
-    <div class="wrow">
-      <div class="wlabel">{{T "类型"}}</div>
-      <div class="winput">
-        <select name="adv_type">
-          <option value="">（{{T "自动）"}}</option>
-          <option value="string">string</option>
-          <option value="boolean">boolean</option>
-          <option value="unsignedInt">unsignedInt</option>
-          <option value="int">int</option>
-        </select>
-      </div>
-    </div>
-    <div class="wrow">
-      <div class="wlabel"></div>
-      <div class="winput"><button type="submit">{{T "提交"}}</button></div>
-    </div>
-  </form>
-
-  <h2>{{T "最近任务"}}</h2>
-  {{if .Tasks}}
-  <table>
-    <thead><tr><th>#</th><th>{{T "类型"}}</th><th>{{T "状态"}}</th><th>{{T "结果"}}</th><th>{{T "创建"}}</th><th>{{T "完成"}}</th></tr></thead>
-    <tbody>
-      {{range .Tasks}}
-      <tr>
-        <td class="mono">{{.ID}}</td>
-        <td class="mono">{{.Kind}}</td>
-        <td><span class="badge {{.Status}}">{{.Status}}</span></td>
-        <td class="mono">{{if .Result}}{{.Result}}{{else}}-{{end}}</td>
-        <td class="mono">{{fmtTime .CreatedAt}}</td>
-        <td class="mono">{{fmtTime .FinishedAt}}</td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  {{else}}
-  <div class="empty">{{T "暂无任务"}}</div>
-  {{end}}
 </main>
 
 <script>

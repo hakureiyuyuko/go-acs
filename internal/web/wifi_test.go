@@ -1,6 +1,12 @@
 package web
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/hakureiyuyuko/go-acs/internal/store"
@@ -359,5 +365,76 @@ func TestWifiOverviewFieldPrecedence(t *testing.T) {
 	})
 	if len(bands) != 1 || bands[0].Standard != "11be" {
 		t.Errorf("Standard 缺失时应退回 X_HW_Standard，得到 %+v", bands)
+	}
+}
+
+// 详情页的无线弹窗：每个频段一个；提交后回详情页（不是跳到独立编辑页）。
+func TestWifiEditModalAndSubmit(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "acs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, _, err := st.UpsertDevice(&store.Device{OUI: "001122", ProductClass: "R", SerialNumber: "WIFI-MODAL",
+		DataModelRoot: "InternetGatewayDevice."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertParams(id, huaweiWifiParams(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, st, &stubCtrl{}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	page := doGet(t, mux, "/devices/"+strconv.FormatInt(id, 10)).Body.String()
+	if !strings.Contains(page, `id="wifi-edit-1"`) || !strings.Contains(page, `data-modal="wifi-edit-1"`) {
+		t.Error("详情页缺少 2.4G 的无线弹窗")
+	}
+	if !strings.Contains(page, `name="next" value="/devices/`+strconv.FormatInt(id, 10)+`"`) {
+		t.Error("弹窗表单缺少 next（提交后应回详情页）")
+	}
+
+	// 用当前值原样提交：不该下发，回详情页并提示
+	form := url.Values{"next": {"/devices/" + strconv.FormatInt(id, 10)}}
+	for _, f := range WifiForm(1, huaweiWifiParams()) {
+		switch f.Kind {
+		case "bool":
+			form.Set("h_"+f.Key, "1")
+			if f.Value == "1" {
+				form.Set(f.Key, "1")
+			}
+		case "password":
+			// 留空 = 不改
+		default:
+			form.Set(f.Key, f.Value)
+		}
+	}
+	post := func(v url.Values) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/devices/"+strconv.FormatInt(id, 10)+"/wifi/1",
+			strings.NewReader(v.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	w := post(form)
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/devices/"+strconv.FormatInt(id, 10)+"?msg=") {
+		t.Errorf("无改动时应回详情页：%d %q", w.Code, loc)
+	}
+	if !strings.Contains(urlUnescape(loc), "没有检测到改动") {
+		t.Errorf("提示应该说明没有改动：%q", urlUnescape(loc))
+	}
+
+	// 改 SSID → 回详情页并提示已入队
+	form.Set("ssid", "NEW-SSID")
+	w = post(form)
+	loc = w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/devices/"+strconv.FormatInt(id, 10)+"?msg=") {
+		t.Errorf("改动后应回详情页：%d %q", w.Code, loc)
+	}
+	if !strings.Contains(urlUnescape(loc), "已入队") {
+		t.Errorf("提示应该说明已入队：%q", urlUnescape(loc))
 	}
 }

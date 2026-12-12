@@ -377,6 +377,14 @@ type WifiOption struct {
 //
 // 字段是否出现、写向哪个参数、下拉候选值是什么，**全部从设备实报的参数里推导**，
 // 不写死 —— 不同型号的无线参数差异很大（而且厂商私有的和标准的经常成对出现）。
+// WifiFormView 是详情页「无线设置」弹窗的一块（一个频段 + 它的字段）。
+type WifiFormView struct {
+	Instance int
+	Label    string
+	Note     string
+	Fields   []WifiFormField
+}
+
 type WifiFormField struct {
 	Key      string // 表单字段名
 	Label    string

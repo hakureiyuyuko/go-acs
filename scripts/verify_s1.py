@@ -475,8 +475,8 @@ def main():
         # 按实例号硬合并会凭空造出一个「5G ｜ - ｜ 开 ｜ -」的假实例（用户截图见过）
         st, dhtml = get(f"/devices/{d98[0]['ID']}")
         sec = dhtml.split("无线（WiFi）", 1)[1].split("<h2>", 1)[0] if "无线（WiFi）" in dhtml else ""
-        check("无线概况不把射频对象当成 SSID 实例", "/wifi/2" not in sec, sec[:160])
-        check("无线概况仍然列出 1 与 5 两个实例", "/wifi/1" in sec and "/wifi/5" in sec, "")
+        check("无线概况不把射频对象当成 SSID 实例", "wifi-edit-2" not in sec, sec[:160])
+        check("无线概况仍然列出 1 与 5 两个实例", "wifi-edit-1" in sec and "wifi-edit-5" in sec, "")
         # 只取摘要字段 + 关联终端（弹窗要看「谁连上来」），
         # 不能把整棵几百个参数的子树拉回来。条数会随已连终端数变化，所以上限给得宽松：
         # 只有在明显把整棵子树都拉回来时才算失败。
@@ -1109,7 +1109,7 @@ def main():
         modals = h.split('<div class="modal-mask"', 1)[1] if '<div class="modal-mask"' in h else ""
 
         # 1) 主机自己的无线概况不能被子设备的 WLAN 污染（两边实例号都是从 1 开始）
-        check("无线概况显示的是主机自己的 SSID", "SimWiFi</a>" in wifi_sec, wifi_sec[:220])
+        check("无线概况显示的是主机自己的 SSID", ">SimWiFi</button>" in wifi_sec, wifi_sec[:220])
         check("无线概况里没有子设备的 SSID", "SimWiFi-SUB" not in wifi_sec, "")
 
         # 2) 终端数 = 主机 + 子机（真机上主机自己的 WLAN 一台都没有，终端全在子光猫上）
