@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# 最小权限：CI 只读代码，不需要写仓库（仓库设置以后改了也不会突然变宽）
+permissions:
+  contents: read
+
 jobs:
   build-test:
     runs-on: ubuntu-latest

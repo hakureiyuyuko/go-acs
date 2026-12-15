@@ -231,6 +231,26 @@ func (c *Creds) LoggedIn(r *http.Request) bool {
 	return ok
 }
 
+// isHTTPS 判断这次请求是不是走 HTTPS（含 TLS 终止的反向代理）。
+//
+// 面板常挂在 nginx / caddy / Cloudflare 后面：直连时 r.TLS != nil；反代时 TLS 在
+// 代理那一层结束，r.TLS 是 nil，只能看代理加的 X-Forwarded-Proto。
+// 这个头客户端也能伪造，但后果只是让浏览器拿到 Secure cookie、自己走明文时
+// 带不上（只影响伪造者自己），不会把 cookie 泄到明文通道。
+func isHTTPS(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(proto, ','); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
 // setCookie 下发（或续期）登录态。
 func (c *Creds) setCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
@@ -239,19 +259,23 @@ func (c *Creds) setCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r != nil && r.TLS != nil, // 走了 HTTPS 反代就别让 cookie 落到明文通道
+		Secure:   isHTTPS(r), // 走了 HTTPS（含反代）就别让 cookie 落到明文通道
 		MaxAge:   int(panelSessionTTL.Seconds()),
 	})
 }
 
 // clearCookie 清掉登录态（退出登录）。
-func (c *Creds) clearCookie(w http.ResponseWriter) {
+//
+// Secure 与 setCookie 对齐：浏览器按 name+domain+path 删 cookie 本来不看这个，
+// 但保持一致更省心，也免得有的客户端在 https 下不肯删非 Secure 的同名 cookie。
+func (c *Creds) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     panelCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS(r),
 		MaxAge:   -1,
 	})
 }
@@ -288,8 +312,15 @@ func (c *Creds) Guard(next http.Handler) http.Handler {
 // ---------- 登录 / 退出 ----------
 
 // safeNext 只允许跳到本机路径，避免 next 变成开放重定向。
+//
+// 除了常见的 //evil.com 和带 scheme 的写法，还要挡反斜杠：浏览器解析 URL 时
+// 把 `\` 当成 `/`，所以 `next=/\evil.com` 会变成 `//evil.com`；也不收控制字符
+// （CR/LF 会污染 Location 头）。
 func safeNext(v string) string {
-	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.Contains(v, ":") {
+	if !strings.HasPrefix(v, "/") ||
+		strings.HasPrefix(v, "//") ||
+		strings.HasPrefix(v, "/\\") ||
+		strings.ContainsAny(v, "\\:\r\n") {
 		return "/"
 	}
 	if strings.HasPrefix(v, panelLoginPath) {
@@ -352,7 +383,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 // handleLogout 退出登录（POST /logout，也接受 GET 方便直接点链接）。
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if s.opt.Auth != nil {
-		s.opt.Auth.clearCookie(w)
+		s.opt.Auth.clearCookie(w, r)
 	}
 	http.Redirect(w, r, panelLoginPath, http.StatusSeeOther)
 }

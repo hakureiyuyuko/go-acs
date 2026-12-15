@@ -213,6 +213,7 @@ func (s *Server) langOf(w http.ResponseWriter, r *http.Request) string {
 		http.SetCookie(w, &http.Cookie{
 			Name: "acs_lang", Value: q, Path: "/",
 			MaxAge: 365 * 24 * 3600, SameSite: http.SameSiteLaxMode,
+			HttpOnly: true, Secure: isHTTPS(r),
 		})
 		return q
 	}

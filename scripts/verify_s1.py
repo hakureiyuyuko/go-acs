@@ -1418,9 +1418,11 @@ def main():
         con.close()
         check("密码只存散列（PBKDF2）",
               str(stored.get("web_pass", "")).startswith("pbkdf2-sha256$")
-              and "verify-new-pass" not in str(stored.get("web_pass")), stored.get("web_pass", "")[:32])
+              and "verify-new-pass" not in str(stored.get("web_pass")),
+              "len=%d" % len(str(stored.get("web_pass", ""))))
         check("登录态签名密钥也存进了库（重启不掉线）",
-              str(stored.get("panel_secret", "")) != "", stored.get("panel_secret", "")[:8])
+              str(stored.get("panel_secret", "")) != "",
+              "len=%d" % len(str(stored.get("panel_secret", ""))))
 
     print("== 36. 双端口：ACS 与面板分开监听 ==")
     acs_bin = os.path.join(workdir, "acs")

@@ -446,3 +446,86 @@ func TestSettingsPage(t *testing.T) {
 		t.Errorf("关闭保护后应能直接打开，得到 %d", code)
 	}
 }
+
+// safeNext 的绕过面：反斜杠（浏览器当 `/` 看）、双斜杠、带 scheme、控制字符。
+func TestSafeNext(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"/", "/"},
+		{"/devices/1", "/devices/1"},
+		{"/settings?tab=1", "/settings?tab=1"},
+		{"//evil.com", "/"},
+		{"///evil.com", "/"},
+		{`/\evil.com`, "/"},
+		{`/devices\..\evil.com`, "/"},
+		{"http://evil.com", "/"},
+		{"https://evil.com", "/"},
+		{"javascript:alert(1)", "/"},
+		{"/devices\r\nX-Injected: 1", "/"},
+		{"/login", "/"},
+		{"/login?next=/x", "/"},
+		{"", "/"},
+	}
+	for _, c := range cases {
+		if got := safeNext(c.in); got != c.want {
+			t.Errorf("safeNext(%q) = %q，期望 %q", c.in, got, c.want)
+		}
+	}
+}
+
+// 面板登录 cookie：HttpOnly 必须有；Secure 在直连 TLS 或反代（X-Forwarded-Proto: https）
+// 下都要有 —— 反代时 r.TLS 是 nil，只看 r.TLS 会导致 https 部署下 Secure 永远不生效。
+func TestPanelCookieFlags(t *testing.T) {
+	hash, _ := HashPassword("pw-123456")
+	creds := NewCreds("admin", hash, []byte("test-secret-key"))
+	mux := newAuthTestMux(t, creds)
+
+	login := func(proto string) *http.Cookie {
+		form := url.Values{"user": {"admin"}, "pass": {"pw-123456"}, "next": {"/"}}
+		req := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == panelCookieName && c.Value != "" {
+				return c
+			}
+		}
+		t.Fatalf("登录应下发 %s cookie，得到 %v", panelCookieName, w.Header().Values("Set-Cookie"))
+		return nil
+	}
+
+	plain := login("")
+	if !plain.HttpOnly {
+		t.Error("登录 cookie 应带 HttpOnly")
+	}
+	if plain.Secure {
+		t.Error("裸 HTTP 不应带 Secure")
+	}
+
+	proxied := login("https")
+	if !proxied.HttpOnly || !proxied.Secure {
+		t.Errorf("X-Forwarded-Proto: https 时应带 Secure：HttpOnly=%v Secure=%v", proxied.HttpOnly, proxied.Secure)
+	}
+
+	// 退出时清 cookie 的属性应与登录一致（https 下也带 Secure）
+	req := httptest.NewRequest("POST", "/logout", nil)
+	req.AddCookie(proxied)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	var cleared *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == panelCookieName {
+			cleared = c
+		}
+	}
+	if cleared == nil {
+		t.Fatalf("退出应清除 cookie，得到 %v", w.Header().Values("Set-Cookie"))
+	}
+	if !cleared.HttpOnly || !cleared.Secure || cleared.MaxAge >= 0 {
+		t.Errorf("清除 cookie 属性不对：HttpOnly=%v Secure=%v MaxAge=%d", cleared.HttpOnly, cleared.Secure, cleared.MaxAge)
+	}
+}

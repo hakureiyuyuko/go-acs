@@ -1,21 +1,32 @@
-# Security Policy
+# 安全策略
 
-## Supported Versions
+## 支持的版本
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+只有最新的小版本会收到安全修复，旧版本请先升级再报告问题。
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| 版本 | 是否支持安全更新 |
+| --- | --- |
+| 1.3.x | ✅ |
+| < 1.3 | ❌ |
 
-## Reporting a Vulnerability
+## 报告漏洞
 
-Use this section to tell people how to report a vulnerability.
+**请不要在公开 Issue 里贴漏洞细节或可复现的利用代码。**
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+请用 GitHub 的私密漏洞报告（推荐）：
+
+1. 打开仓库的 **Security** 标签页；
+2. 点 **Report a vulnerability**（会创建一个只有维护者可见的 Security Advisory）；
+3. 写清楚：受影响的版本 / 部署方式（直连还是反代）、复现步骤、影响评估；
+   有 PoC 或修复建议更好。
+
+收到报告后维护者会通过 Advisory 的评论回复，确认后在修复版本发布时一并致谢
+（不想具名的话请提前说明）。
+
+## 范围说明
+
+- 面板默认只在**内网**使用（`-web-listen` 默认 `127.0.0.1`）；把面板直接暴露到公网
+  前请自行评估风险，建议挂 HTTPS 反代并开启面板登录（`-web-user/-web-pass`）。
+- 传输入口（`/acs`）按 TR-069 惯例使用 Basic / Digest 认证，
+  Connection Request 的密码会在首次纳管时自动随机生成并写入设备。
+- 依赖库的已知漏洞也欢迎通过上面的方式报告。

@@ -1263,7 +1263,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.log.Enabled(context.Background(), slog.LevelDebug) {
 		_, cerr := r.Cookie(sessionCookieName)
-		s.log.Debug("CWMP 请求归属", "session", sess.ID, "key", sess.Key,
+		// 不打 sess.Key：里面含 BasicAuth 的用户名，跟凭据只差一半。
+		s.log.Debug("CWMP 请求归属", "session", sess.ID,
 			"remote", r.RemoteAddr, "cookie", cerr == nil, "device", sess.DeviceID)
 	}
 	if !sess.tryLock(s.cfg.LockWait) {
@@ -1276,13 +1277,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer sess.unlock()
 	defer s.sess.touch(sess)
 
-	// 把会话 ID 用 cookie 回给 CPE：支持 cookie 的设备后续请求就能精确对上会话
-	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: sess.ID, Path: "/"})
+	// 把会话 ID 用 cookie 回给 CPE：支持 cookie 的设备后续请求就能精确对上会话。
+	// HttpOnly：浏览器端不需要（也不应该）读到它；Secure 按请求是否 TLS 条件加，
+	// 因为多数 CPE 走的是裸 HTTP，写死 Secure 可能被严格的设备丢掉。
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: sess.ID, Path: "/",
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode,
+	})
 	w.Header().Set("Server", "light-acs")
 	w.Header().Set("SOAPServer", "light-acs")
 
 	if s.cfg.LogRawSOAP && len(body) > 0 {
-		s.log.Debug("CPE 报文", "session", sess.ID, "body", string(body))
+		s.log.Debug("CPE 报文", "session", sess.ID, "body", redactSOAP(string(body)))
 	}
 
 	// 空 body = CPE 说「我准备好了，有活就发给我」
@@ -2569,7 +2575,7 @@ func (s *Server) writeEnvelope(w http.ResponseWriter, sess *Session, id, body st
 	}
 	out := NewEnvelope(ns, id, body)
 	if s.cfg.LogRawSOAP {
-		s.log.Debug("发出报文", "session", sess.ID, "body", out)
+		s.log.Debug("发出报文", "session", sess.ID, "body", redactSOAP(out))
 	}
 	w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
 	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
